@@ -37,6 +37,13 @@ python tools/analyze_plant.py recon1/dense/fused.ply recon1/main --radius 1.2
 
 拍摄规范与实测数据见 [docs/VIDEO.md](docs/VIDEO.md)。
 
+**批量群体表型？** 对一批重建结果自动数株、测株高/覆盖度：
+
+done: 0 segments, 0 plants
+
+两批田间实测（14 段田块素材 + 35 株单株编号批次）的数据说明与结果快照见
+[docs/FIELD_BATCH.md](docs/FIELD_BATCH.md) 与 `results/`。
+
 **做方法研究？** 5plant 真值基准 + 参数扫描：
 
 ```bash
