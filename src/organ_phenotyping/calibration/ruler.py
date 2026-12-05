@@ -41,6 +41,9 @@ class RulerResult:
     n_lines: int = 0
     lines: list = field(default_factory=list)
     plane_normal: list | None = None
+    anchor_xyz: list | None = None     # 基部锚点（3D，原始单位），None = 无共识
+    anchor_support: int = 0            # 支持锚点的尺线数
+    anchor_spread: float | None = None # 支持线到锚点的距离中位数
 
     @property
     def qc_pass(self) -> bool:
@@ -96,10 +99,67 @@ def ransac_lines(pts2d: np.ndarray, cfg: RulerConfig, rng=None) -> list:
         if extent < 4 * max(width, tol):   # 排除点状/块状伪线
             remaining = np.setdiff1d(remaining, idx[:1])
             continue
-        lines.append(dict(dir=best_dir.tolist(), extent=round(extent, 4),
+        lines.append(dict(dir=best_dir.tolist(), p0=best_p0.tolist(),
+                          extent=round(extent, 4),
                           width=round(width, 4), n_inlier=int(len(idx))))
         remaining = np.setdiff1d(remaining, idx)
     return lines
+
+
+def _cross2(a, b):
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+
+def consensus_anchor(lines: list, tol_ratio: float = 0.03,
+                     min_support: int = 2):
+    """尺子线共识交点（植株基部锚点）。
+
+    田间约定 3 把尺在基部交叉：两两求交后找"被最多线支持的点"。
+    返回 dict(anchor2d, support, spread_median) 或 None（线不足/无共识）。
+    tol = 场景范围 * tol_ratio；spread = 支持线到锚点的距离中位数。
+    """
+    cand = []
+    for i in range(len(lines)):
+        for j in range(i + 1, len(lines)):
+            di = np.asarray(lines[i]["dir"])
+            dj = np.asarray(lines[j]["dir"])
+            denom = _cross2(di, dj)
+            if abs(denom) < 1e-6:      # 近平行：同一把尺的两条边之类，跳过
+                continue
+            t = _cross2(np.asarray(lines[j]["p0"]) - np.asarray(lines[i]["p0"]), dj) / denom
+            if abs(t) > 3 * lines[i]["extent"]:   # 交点落在尺外太远，伪交
+                continue
+            cand.append(np.asarray(lines[i]["p0"]) + t * di)
+    if not cand:
+        return None
+    cand = np.array(cand)
+    extent_all = max(l["extent"] for l in lines)
+    tol = max(extent_all * tol_ratio, 1e-6)
+
+    best = None
+    for c in cand:
+        d = np.abs(_cross2(np.array([l["p0"] for l in lines]) - c,
+                           np.array([l["dir"] for l in lines]))) \
+            / np.array([max(np.hypot(*l["dir"]), 1e-9) for l in lines])
+        support = int((d < tol).sum())
+        if best is None or support > best[0]:
+            best = (support, c.copy(), d)
+    support, _, d = best
+    if support < min_support:
+        return None
+    inl = np.where(d < tol)[0]
+    # 最小二乘重估：最小化 Σ((x-p_k)·n_k)^2，n_k 为线单位法向
+    A = np.zeros((2, 2))
+    b = np.zeros(2)
+    for k in inl:
+        n = np.array([-lines[k]["dir"][1], lines[k]["dir"][0]])
+        A += np.outer(n, n)
+        b += np.dot(np.asarray(lines[k]["p0"]), n) * n
+    anchor2d = np.linalg.solve(A, b)
+    dinl = np.abs(_cross2(np.array([lines[k]["p0"] for k in inl]) - anchor2d,
+                          np.array([lines[k]["dir"] for k in inl])))
+    return dict(anchor2d=anchor2d.tolist(), support=int(len(inl)),
+                spread=float(np.median(dinl)))
 
 
 def calibrate_cloud(xyz: np.ndarray, cfg: RulerConfig) -> RulerResult:
@@ -137,11 +197,19 @@ def calibrate_cloud(xyz: np.ndarray, cfg: RulerConfig) -> RulerResult:
         agree = float(abs(scale_width - scale_extent) / np.mean([scale_width, scale_extent]))
     else:
         agree = None
+    anchor = consensus_anchor(lines, tol_ratio=cfg.tol_ratio)
+    anchor_xyz = None
+    if anchor:
+        a = np.asarray(anchor["anchor2d"])
+        anchor_xyz = (c + a[0] * u + a[1] * v).tolist()
     return RulerResult(
         ok=True, n_orange=n_orange, n_lines=len(lines), lines=lines,
         scale_m_per_unit=scale_width or scale_extent,
         scale_width=scale_width, scale_extent=scale_extent,
         width_agreement=agree, plane_normal=[round(float(v), 4) for v in n_],
+        anchor_xyz=[round(float(v), 4) for v in anchor_xyz] if anchor_xyz else None,
+        anchor_support=anchor["support"] if anchor else 0,
+        anchor_spread=anchor["spread"] if anchor else None,
     )
 
 

@@ -35,6 +35,7 @@ def load_config(path: str) -> dict:
 def run_once(cfg: dict) -> None:
     pc = cfg.get("pheno", {})
     rc = cfg.get("ruler", {})
+    tc = cfg.get("target", {})
     out_dir = os.path.expanduser(pc.get("out_dir", "results/pheno_out"))
     batch = BatchConfig(
         out_dir=out_dir,
@@ -47,6 +48,8 @@ def run_once(cfg: dict) -> None:
             ruler_width_m=rc.get("width_m", 0.023),
             agreement_gate=rc.get("agreement_gate", 0.2),
         ) if rc.get("enabled", True) else None,
+        max_anchor_dist_m=tc.get("max_anchor_dist_m", 0.15),
+        anchor_min_support=tc.get("anchor_min_support", 2),
     )
     seg_dirs = {}
     for pat in cfg.get("recon", {}).get("patterns", []):

@@ -75,9 +75,32 @@ def test_orange_mask_and_plane():
     assert abs(abs(n[2]) - 1.0) < 1e-6
 
 
+
+
+def make_crossed_rulers(cross_xy, s, rng=None):
+    """3 把尺交叉于 cross_xy（米，2D），返回 3D 点（z=0 平面，坐标=米*s）。"""
+    rng = rng or np.random.RandomState(11)
+    dirs = [(1, 0.06), (-0.5, 0.87), (-0.55, -0.83)]
+    pts = []
+    for d in dirs:
+        pts.append(make_ruler((cross_xy[0] - d[0]*0.45, cross_xy[1] - d[1]*0.45, 0.0), (d[0], d[1], 0.0),
+                              0.9, 0.023, s, n=2000, rng=rng))
+    return np.vstack(pts)
+
+
+def test_consensus_anchor():
+    s = 0.1
+    cross = np.array([0.33, -0.21])          # 真实基部交叉点（米）
+    res = calibrate_cloud(make_crossed_rulers(cross, s), RulerConfig())
+    assert res.ok and res.anchor_xyz is not None, res.reason
+    err_m = np.linalg.norm((np.asarray(res.anchor_xyz) / s)[:2] - cross)
+    assert err_m < 0.03, f"anchor error {err_m*1000:.0f} mm"
+    assert res.anchor_support >= 2
+
 if __name__ == "__main__":
     test_scale_recovery()
     test_occluded_short_ruler()
     test_no_ruler()
     test_orange_mask_and_plane()
+    test_consensus_anchor()
     print("ruler calibration tests: ALL PASS")

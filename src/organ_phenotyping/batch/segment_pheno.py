@@ -29,6 +29,8 @@ class BatchConfig:
     min_plant_m2: float = 0.002       # 碎块丢弃门限（20 cm^2）
     min_green: int = 5000             # 绿色点下限（少于视为重建失败）
     ruler: RulerConfig | None = None  # None = 不标定
+    max_anchor_dist_m: float = 0.15   # 簇心距锚点多远还算目标株
+    anchor_min_support: int = 2       # 锚点最少线支持
 
 
 def green_mask(r: np.ndarray, g: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -108,7 +110,12 @@ def process(ply_path: str, cfg: BatchConfig) -> dict | None:
     os.makedirs(cfg.out_dir, exist_ok=True)
     cache = os.path.join(cfg.out_dir, f"{seg}.json")
     if os.path.exists(cache):
-        return None
+        try:
+            old = json.load(open(cache, encoding="utf-8"))
+            if "target_reason" in old:          # 旧版无锚点字段 -> 重算
+                return None
+        except Exception:
+            pass
     print("analyzing", seg, flush=True)
     res = analyze(ply_path, cfg, os.path.join(cfg.out_dir, f"{seg}_top.png"))
     if not res:
@@ -124,6 +131,24 @@ def process(ply_path: str, cfg: BatchConfig) -> dict | None:
                 p["area_cm2_true"] = round(p["area_cm2"] * s * s, 1)
         else:
             res["scale_m_per_unit"] = None
+        # 目标株选定：尺子基部锚点最近的簇；失败显式回退 rank1 并留审计痕迹
+        anchor = cal.anchor_xyz
+        s = res["scale_m_per_unit"]
+        res["target_rank"] = 1
+        res["target_reason"] = "fallback_rank1"
+        if (anchor and s and cal.anchor_support >= cfg.anchor_min_support
+                and res["plants"]):
+            ax, ay = anchor[0], anchor[1]
+            dists = [float(np.hypot(p["cx"] - ax, p["cy"] - ay)) * s
+                     for p in res["plants"]]
+            k = int(np.argmin(dists))
+            res["target_anchor_dist_m"] = round(dists[k], 3)
+            if dists[k] <= cfg.max_anchor_dist_m:
+                res["target_rank"] = k + 1          # plants 按 n_pts 降序
+                res["target_reason"] = "anchor"
+                res["plants"][k]["is_target"] = 1
+            else:
+                res["target_reason"] = "anchor_too_far"
     with open(cache, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False)
     return res

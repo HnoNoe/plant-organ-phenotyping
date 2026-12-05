@@ -48,8 +48,24 @@ def qc_segment(summary_row: dict, seg_dir: str | None,
     else:
         flags["calib_flag"] = "FAIL" if not ok else "WARN"
         flags["width_agreement"] = None
+    # 3) 锚点/目标株闸
+    ruler = summary_row.get("ruler") or {}
+    anchor = ruler.get("anchor_xyz")
+    support = ruler.get("anchor_support") or 0
+    t_reason = summary_row.get("target_reason")
+    t_dist = summary_row.get("target_anchor_dist_m")
+    if anchor and support >= 2 and t_reason == "anchor":
+        flags["anchor_flag"] = "PASS"
+    elif anchor and t_reason == "anchor_too_far":
+        flags["anchor_flag"] = "WARN"
+    elif ruler.get("ok"):
+        flags["anchor_flag"] = "WARN"
+    else:
+        flags["anchor_flag"] = "FAIL"
+    flags["target_reason"] = t_reason or ""
+    flags["target_anchor_dist_m"] = t_dist if t_dist is not None else ""
     order = {"PASS": 0, "WARN": 1, "FAIL": 2}
-    flags["qc"] = max((flags["reg_flag"], flags["calib_flag"]),
+    flags["qc"] = max((flags["reg_flag"], flags["calib_flag"], flags["anchor_flag"]),
                       key=lambda s: order.get(s, 1))
     return dict(segment=seg, **flags)
 
