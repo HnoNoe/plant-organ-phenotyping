@@ -37,12 +37,17 @@ python tools/analyze_plant.py recon1/dense/fused.ply recon1/main --radius 1.2
 
 拍摄规范与实测数据见 [docs/VIDEO.md](docs/VIDEO.md)。
 
-**批量群体表型？** 对一批重建结果自动数株、测株高/覆盖度：
+**批量群体表型？** 从视频到株级性状的无人值守批量系统（重建调度 + 尺子标定 + QC 门禁）：
 
-done: 0 segments, 0 plants
+```bash
+python tools/run_batch_recon.py --config configs/plantbatch.toml   # 批量重建（断点续跑+自动修复）
+python tools/batch_pheno.py --config configs/plantbatch.toml --watch  # 表型守护
+python tools/aggregate_plants.py <pheno_out>/plants.csv --out-csv results/plantbatch/plantbatch_summary.csv
+```
 
-两批田间实测（14 段田块素材 + 35 株单株编号批次）的数据说明与结果快照见
-[docs/FIELD_BATCH.md](docs/FIELD_BATCH.md) 与 `results/`。
+两批田间实测（14 段田块素材 + 34 株单株编号批次，共 88 段、10256 株候选）的数据说明、
+QC 结果与结果快照见 [docs/FIELD_BATCH.md](docs/FIELD_BATCH.md)、
+[docs/PLANTBATCH.md](docs/PLANTBATCH.md) 与 `results/`。
 
 **做方法研究？** 5plant 真值基准 + 参数扫描：
 

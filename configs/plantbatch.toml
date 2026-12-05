@@ -1,0 +1,26 @@
+# 批量重建 + 表型系统配置（plantnew 田块批次 / plantbatch 单株编号批次共用）
+# 信任边界约定与 configs/pipeline.toml 一致：工具只读本配置，命令以 argv 展开。
+
+[recon]
+dir = "~/plantbatch"                       # 视频与 recon_<seg>/ 所在目录
+scan_py = "~/scan-anything-3d/scan.py"     # 视频->稠密点云扫描器（frozen 工具）
+colmap_bin = "~/miniconda3/envs/sfm/bin/colmap"
+fps = 4
+max_frames = 120
+remap_reg_ratio = 0.7      # 注册率低于此值 -> 穷举匹配重配（修复路径 A）
+patterns = ["~/plantnew/recon_*/dense/fused.ply",
+            "~/plantbatch/recon_*/dense/fused.ply"]
+
+[pheno]
+out_dir = "~/pheno_out"    # 段级 json / summary.csv / plants.csv / qc.csv
+cell_m = 0.02              # 俯视网格边长
+min_cell_pts = 3           # 每格最少点数
+min_plant_m2 = 0.002       # 碎块丢弃门限（20 cm^2）
+min_green = 5000           # 绿色点下限
+interval_s = 300           # --watch 模式轮询间隔
+
+[ruler]
+enabled = true
+length_m = 1.0             # 单把木折尺拉直全长
+width_m = 0.023            # 尺面宽度（宽度法标定基准）
+agreement_gate = 0.2       # 宽度法/长度法相对偏差门限
