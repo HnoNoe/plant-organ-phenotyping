@@ -19,6 +19,7 @@ import numpy as np
 
 from ..calibration.ruler import RulerConfig, calibrate
 from ..geometry.point_cloud import read_ply
+from ..preprocess.crop import crop_cloud_file
 
 
 @dataclass
@@ -31,6 +32,7 @@ class BatchConfig:
     ruler: RulerConfig | None = None  # None = 不标定
     max_anchor_dist_m: float = 0.15   # 簇心距锚点多远还算目标株
     anchor_min_support: int = 2       # 锚点最少线支持
+    anchor_radius_m: float = 0.25     # 前处理裁剪圆柱半径（米）
 
 
 def green_mask(r: np.ndarray, g: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -112,7 +114,7 @@ def process(ply_path: str, cfg: BatchConfig) -> dict | None:
     if os.path.exists(cache):
         try:
             old = json.load(open(cache, encoding="utf-8"))
-            if "target_reason" in old:          # 旧版无锚点字段 -> 重算
+            if "target_reason" in old and "crop" in old:  # 旧版无锚点/裁剪字段 -> 重算
                 return None
         except Exception:
             pass
@@ -149,6 +151,11 @@ def process(ply_path: str, cfg: BatchConfig) -> dict | None:
                 res["plants"][k]["is_target"] = 1
             else:
                 res["target_reason"] = "anchor_too_far"
+        # 前处理：锚点有效则产出 fused_cropped.ply，下游一律吃裁剪云
+        if anchor and s and cal.anchor_support >= cfg.anchor_min_support:
+            res["crop"] = crop_cloud_file(ply_path, anchor, s, cfg.anchor_radius_m)
+        else:
+            res["crop"] = None
     with open(cache, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False)
     return res

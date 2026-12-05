@@ -38,3 +38,20 @@ def vertex_count(path: str) -> int | None:
             if parts and parts[0] == "end_header":
                 return None
     return None
+
+
+def write_ply(path: str, arr: np.ndarray) -> None:
+    """写 binary_little_endian PLY（字段名/类型取自结构化数组 dtype）。
+
+    与 read_ply 互逆：x/y/z(f4) + red/green/blue(u1) 等字段按 dtype 顺序写出。
+    """
+    ty_map = {"<f4": "float", "<f8": "double", "|u1": "uchar",
+              "<i4": "int", "<u4": "uint", "<i2": "short", "|i1": "char"}
+    arr = arr.astype(arr.dtype.newbyteorder("<"))
+    with open(path, "wb") as f:
+        f.write(b"ply\nformat binary_little_endian 1.0\n")
+        f.write(f"element vertex {len(arr)}\n".encode())
+        for (nm, dt) in arr.dtype.descr:
+            f.write(f"property {ty_map[np.dtype(dt).str]} {nm}\n".encode())
+        f.write(b"end_header\n")
+        arr.tofile(f)

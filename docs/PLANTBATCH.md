@@ -88,22 +88,34 @@ cx, cy, h_min, h_max, height（P95-P5）, height_cm, area_cm2_true（尺子标�
 锚点不可用时作为显式回退（`target_reason=fallback_rank1`）。
 同株多段跨视角取均值，见 `quality.qc.plantbatch_table`。
 
-## 目标株锚定（ruler anchor，2026-12-05）
+## 目标株锚定与前处理裁剪（ruler anchor，2026-12-05）
 
-数据流：标定 → 段级 json → QC 闸 → 器官裁剪，四层落地。
+数据流：标定 → 裁剪（前处理，重建后第一步）→ 段级 json → QC 闸 → 器官管线。
+
+```
+视频 -> COLMAP -> fused.ply -> [① 标定 + ② 裁剪] -> fused_cropped.ply -> 一切下游
+                                                              （株级分割复检 /
+                                                               器官级管线 / 查看器）
+```
 
 1. **标定**（`calibration/ruler.py`）：多条检测到的尺线两两求交，
    取支持线数最多的共识交点（`consensus_anchor`，容差内最小二乘重估），
    输出 `anchor_xyz / anchor_support / anchor_spread`。
-2. **目标株选定**（`batch/segment_pheno.py`）：标定后选离锚点最近的簇为目标株，
+2. **前处理裁剪**（`preprocess/crop.py`，流程化阶段，不是一次性脚本）：
+   `batch/segment_pheno.py` 的 `process()` 在标定后自动执行——
+   锚点上方圆柱（半径 `[target] anchor_radius_m`，默认 0.25 m，底面锚点下 2 cm）
+   内的点写入 `<seg>/dense/fused_cropped.ply`（含 RGB），
+   裁剪统计（n_in/n_out）记入段级 json 的 `crop` 字段。
+   锚点无效段不产出裁剪云（`crop=null`），下游显式吃原始云或跳过。
+   `tools/make_dense_npy.py` 与器官管线共用同一 `anchor_cylinder_mask`。
+3. **目标株选定**（`batch/segment_pheno.py`）：选离锚点最近的簇为目标株，
    json 写入 `target_rank / target_reason / target_anchor_dist_m`；
    超距（`[target] max_anchor_dist_m`，默认 0.15 m）或尺子弱检测时
    显式回退 rank1 并留审计痕迹。缓存 schema 门禁保证旧 json 自动重算。
-3. **QC 新闸**（`quality/qc.py`）：`anchor_flag` = PASS（anchor 且 support≥2）/
+4. **QC 新闸**（`quality/qc.py`）：`anchor_flag` = PASS（anchor 且 support≥2）/
    WARN（too_far 或尺子弱）/ FAIL（尺子未检出）；总评取三闸最差。
-4. **器官裁剪**（`tools/make_dense_npy.py --anchor-json --anchor-radius-m`）：
-   从段级 json 读锚点（单一事实源），按锚点上方圆柱（默认 0.25 m，
-   底面锚点下 2 cm）裁剪稠密点云，喂给器官级管线。
+5. **器官管线**：`tools/make_dense_npy.py --anchor-json` 仍可直接从段级 json
+   裁剪（同一准则）；若 `fused_cropped.ply` 已存在，直接吃它即可。
 
 配置：`configs/plantbatch.toml` 的 `[target]` 段
 （`max_anchor_dist_m`、`anchor_min_support`、`anchor_radius_m`）。

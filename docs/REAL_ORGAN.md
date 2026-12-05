@@ -38,12 +38,14 @@ python tools/render_labels.py --points outputs/plant01_v1/labeled_cloud.npz \
 
 ## 实测结果（plant01_v1，51 帧重建 / 26 视图先验 / 80 万稠密点）
 
-**锚点裁剪版（2026-12-05，`--anchor-json` 圆柱 r=0.25 m）**：
+**前处理裁剪版（2026-12-05，`fused_cropped.ply` → `dense_from_cropped.npy`）**：
+数据源为批次流水线的自动前处理产物（`preprocess/crop.py`，锚点圆柱 r=0.25 m），
+与 `--anchor-json` 手动裁剪逐一核验一致（32 / 27.05 / 5631.5 完全相同）。
 
 | 阶段 | 结果 |
 |---|---|
 | 尺子锚点 | 共识交点 support=3、spread 0.067、目标株距锚点 0.077 m、anchor_flag=PASS |
-| 测量云 | 411k 点（裁剪前 264 万稠密点入圆柱、470k 入测量云） |
+| 测量云 | 411k 点（前处理圆柱裁剪：264 万 → 41 万） |
 | 器官性状 | **32 个叶器官**；茎径 5.5 mm；株高 27.1 cm；渲染见 `results/plant01_v1_organ/organs_anchored.png` |
 | 叶面积合计 | 5631.5 cm²（均叶 ≈176 cm²，对 18 cm 莲座苗合理） |
 

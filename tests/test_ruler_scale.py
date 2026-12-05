@@ -97,10 +97,48 @@ def test_consensus_anchor():
     assert err_m < 0.03, f"anchor error {err_m*1000:.0f} mm"
     assert res.anchor_support >= 2
 
+
+def test_anchor_crop_and_ply_roundtrip(tmp_path):
+    """锚点圆柱裁剪 + write_ply/read_ply 互逆。"""
+    import numpy as np
+    from organ_phenotyping.geometry.point_cloud import read_ply, write_ply
+    from organ_phenotyping.preprocess.crop import (anchor_cylinder_mask,
+                                                   crop_cloud_file)
+    n = 2000
+    rng = np.random.RandomState(1)
+    xyz = rng.uniform(-1, 1, (n, 3))
+    rgb = rng.randint(0, 255, (n, 3)).astype("u1")
+    arr = np.empty(n, dtype=[("x", "f4"), ("y", "f4"), ("z", "f4"),
+                             ("red", "u1"), ("green", "u1"), ("blue", "u1")])
+    for i, c in enumerate("xyz"):
+        arr[c] = xyz[:, i].astype("f4")
+    for i, c in enumerate(("red", "green", "blue")):
+        arr[c] = rgb[:, i]
+    p = str(tmp_path / "fused.ply")
+    write_ply(p, arr)
+    back = read_ply(p)
+    assert len(back) == n and abs(float(back["x"][7]) - xyz[7, 0]) < 1e-5
+
+    anchor = [0.0, 0.0, -0.5]          # 原始单位；scale=1（1 单位 = 1 米）
+    m = anchor_cylinder_mask(xyz.astype("f8"), anchor, 1.0, 0.3)
+    assert m.sum() < n and m.sum() > 0
+    assert np.all(xyz[m, 0] ** 2 + xyz[m, 1] ** 2 <= 0.3 ** 2 + 1e-9)
+    assert np.all(xyz[m, 2] >= anchor[2] - 0.02)
+
+    stats = crop_cloud_file(p, anchor, 1.0, 0.3)
+    assert stats and stats["n_in"] == n and stats["n_out"] == int(m.sum())
+    cropped = read_ply(str(tmp_path / "fused_cropped.ply"))
+    assert len(cropped) == stats["n_out"]
+    assert crop_cloud_file(p, None, 1.0, 0.3) is None   # 无锚点不产出
+
 if __name__ == "__main__":
     test_scale_recovery()
     test_occluded_short_ruler()
     test_no_ruler()
     test_orange_mask_and_plane()
     test_consensus_anchor()
+    import tempfile, pathlib
+    test_anchor_crop_and_ply_roundtrip(pathlib.Path(tempfile.mkdtemp()))
     print("ruler calibration tests: ALL PASS")
+
+

@@ -28,4 +28,4 @@ agreement_gate = 0.2       # 宽度法/长度法相对偏差门限
 [target]
 max_anchor_dist_m = 0.15   # 簇心距基部锚点多远仍算目标株
 anchor_min_support = 2     # 锚点最少尺线支持（3 把交叉尺应得 3）
-anchor_radius_m = 0.25     # 器官管线裁剪圆柱半径
+anchor_radius_m = 0.25     # 前处理裁剪圆柱半径（fused_cropped.ply 与器官管线共用）

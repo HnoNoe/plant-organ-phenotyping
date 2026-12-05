@@ -50,6 +50,7 @@ def run_once(cfg: dict) -> None:
         ) if rc.get("enabled", True) else None,
         max_anchor_dist_m=tc.get("max_anchor_dist_m", 0.15),
         anchor_min_support=tc.get("anchor_min_support", 2),
+        anchor_radius_m=tc.get("anchor_radius_m", 0.25),
     )
     seg_dirs = {}
     for pat in cfg.get("recon", {}).get("patterns", []):

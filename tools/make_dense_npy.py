@@ -20,6 +20,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 from organ_phenotyping.geometry.point_cloud import read_ply  # noqa: E402
+from organ_phenotyping.preprocess.crop import anchor_cylinder_mask  # noqa: E402
 
 
 def load_anchor(anchor_json: str) -> tuple[list, float] | None:
@@ -53,10 +54,7 @@ def main() -> None:
         anchor_scale = load_anchor(os.path.expanduser(args.anchor_json))
         if anchor_scale:
             anchor, scale = anchor_scale
-            r = args.anchor_radius_m / scale          # 米 -> 原始单位
-            z_floor = anchor[2] - 0.02 / scale        # 锚点略下方，留住基部
-            m = ((xyz[:, 0] - anchor[0]) ** 2 + (xyz[:, 1] - anchor[1]) ** 2 <= r * r) \
-                & (xyz[:, 2] >= z_floor)
+            m = anchor_cylinder_mask(xyz, anchor, scale, args.anchor_radius_m)
             xyz = xyz[m]
             note = f"anchor crop {n_raw}->{len(xyz)} (r={args.anchor_radius_m}m)"
         else:
