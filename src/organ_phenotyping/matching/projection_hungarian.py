@@ -84,6 +84,15 @@ def project_points(xyz, qvec, tvec, camera):
         f, cx, cy = params[:3]
         u = f * xc[:, 0] / np.maximum(z, 1e-9) + cx
         v = f * xc[:, 1] / np.maximum(z, 1e-9) + cy
+    elif model == "SIMPLE_RADIAL":
+        # COLMAP: x_d = x * (1 + k * r^2), r^2 = x^2 + y^2（归一化平面）
+        f, cx, cy, k = params[:4]
+        xn = xc[:, 0] / np.maximum(z, 1e-9)
+        yn = xc[:, 1] / np.maximum(z, 1e-9)
+        r2 = xn * xn + yn * yn
+        scale = 1.0 + k * r2
+        u = f * xn * scale + cx
+        v = f * yn * scale + cy
     else:
         raise ValueError(f"unsupported camera model: {model}")
     return u, v, z, valid & (u >= 0) & (u < W) & (v >= 0) & (v < H)

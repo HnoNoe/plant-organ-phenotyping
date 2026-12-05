@@ -75,36 +75,47 @@ def main():
     if "propagate" in stages:
         cameras, images, _ = ctx["sparse"]
         dense = np.load(os.path.join(root, dcfg["dense_path"]))
-        ctx["points"], gt = dense[:, :3], dense[:, 3].astype(int)
+        ctx["points"] = dense[:, :3]
         ctx["labels"], ctx["votes"] = propagate_labels(
             ctx["points"], images, cameras, ctx["masks"], ctx["instances"],
             min_votes=cfg.get("propagate", {}).get("min_votes", 1))
-        # 全局 id 与 GT id 无对应关系，用匈牙利找最优映射再算准确率
-        from scipy.optimize import linear_sum_assignment
-        leaf = gt > 0
-        pred_leaf = ctx["labels"][leaf]
-        gt_leaf = gt[leaf]
-        pred_ids = sorted(set(pred_leaf) - {-1})
-        gt_ids = sorted(set(gt_leaf))
-        C = np.zeros((len(pred_ids), len(gt_ids)))
-        for i, p in enumerate(pred_ids):
-            for j, g in enumerate(gt_ids):
-                C[i, j] = ((pred_leaf == p) & (gt_leaf == g)).sum()
-        ri, cj = linear_sum_assignment(-C)
-        matched = C[ri, cj].sum()
-        acc = matched / leaf.sum()
-        print(f"[propagate] dense points={len(ctx['points'])}, organ-label accuracy vs GT={acc:.4f}")
+        if dcfg.get("dense_gt", True) and dense.shape[1] > 3:
+            # 合成数据带真值标签：全局 id 与 GT id 无对应关系，用匈牙利找最优映射再算准确率
+            gt = dense[:, 3].astype(int)
+            from scipy.optimize import linear_sum_assignment
+            leaf = gt > 0
+            pred_leaf = ctx["labels"][leaf]
+            gt_leaf = gt[leaf]
+            pred_ids = sorted(set(pred_leaf) - {-1})
+            gt_ids = sorted(set(gt_leaf))
+            C = np.zeros((len(pred_ids), len(gt_ids)))
+            for i, p in enumerate(pred_ids):
+                for j, g in enumerate(gt_ids):
+                    C[i, j] = ((pred_leaf == p) & (gt_leaf == g)).sum()
+            ri, cj = linear_sum_assignment(-C)
+            matched = C[ri, cj].sum()
+            acc = matched / leaf.sum()
+            print(f"[propagate] dense points={len(ctx['points'])}, organ-label accuracy vs GT={acc:.4f}")
+        else:
+            print(f"[propagate] dense points={len(ctx['points'])} (no GT, real data)")
     if "postprocess" in stages:
         pcfg = cfg.get("postprocess", {})
         ctx["labels"], ctx["merge_report"] = merge_fragments(
             ctx["labels"], ctx["points"], voxel=pcfg.get("voxel", 0.2),
             min_frag_points=pcfg.get("min_frag_points", 50))
         ctx["meas_mask"], ctx["viz_mask"] = split_measurement_cloud(ctx["labels"])
+        np.savez_compressed(os.path.join(out_dir, "labeled_cloud.npz"),
+                            points=ctx["points"].astype("f4"),
+                            labels=ctx["labels"])
         print(f"[postprocess] measurement points={int(ctx['meas_mask'].sum())}, "
               f"visualization points={int(ctx['viz_mask'].sum())}")
     if "traits" in stages:
+        measure_pts = ctx["points"]
+        s_m = dcfg.get("scale_m_per_unit")   # 尺子标定（PLANTBATCH QC 门限后的尺度因子）
+        if s_m:
+            measure_pts = ctx["points"] * (s_m * 100.0)  # 厘米，与 measure 协议一致
         ctx["per_organ"], ctx["plant"] = measure_organs(
-            ctx["points"], ctx["labels"], stem_label=int(dcfg.get("stem_label", 0)))
+            measure_pts, ctx["labels"], stem_label=int(dcfg.get("stem_label", 0)))
         print(f"[traits] organs={ctx['plant']['n_organs']} "
               f"height={ctx['plant']['height']:.2f} total_leaf_area={ctx['plant']['total_leaf_area']:.1f}")
     if "quality" in stages:

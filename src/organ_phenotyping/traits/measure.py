@@ -79,7 +79,7 @@ def measure_organs(points_xyz, labels, stem_label=-1):
         "height": measure_plant_height(points_xyz),
         "stem_diameter": measure_stem_diameter(stem),
         "n_organs": len(per_organ),
-        "total_leaf_area": sum(o.get("area", 0) for o in per_organ if o["type"] == "leaf"),
+        "total_leaf_area": float(np.nansum([o.get("area", 0) for o in per_organ if o["type"] == "leaf"])),
     }
     return per_organ, plant
 

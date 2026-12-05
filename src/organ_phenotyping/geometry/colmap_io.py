@@ -33,7 +33,8 @@ def read_images(path):
         tvec = np.array([float(x) for x in parts[5:8]])
         name = parts[9] if len(parts) > 9 else parts[-1]
         data = lines[i + 1].split()
-        xys = np.array([float(x) for x in data[0::3]]).reshape(-1, 2) if data else np.zeros((0, 2))
+        xys = (np.column_stack([data[0::3], data[1::3]]).astype(float)
+               if data else np.zeros((0, 2)))
         pids = np.array([int(x) for x in data[2::3]]) if data else np.zeros(0, dtype=int)
         images[name] = (cam_id, qvec, tvec, xys, pids)
     return images

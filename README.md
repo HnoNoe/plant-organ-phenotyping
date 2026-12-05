@@ -48,6 +48,8 @@ python tools/aggregate_plants.py <pheno_out>/plants.csv --out-csv results/plantb
 两批田间实测（14 段田块素材 + 34 株单株编号批次，共 88 段、10256 株候选）的数据说明、
 QC 结果与结果快照见 [docs/FIELD_BATCH.md](docs/FIELD_BATCH.md)、
 [docs/PLANTBATCH.md](docs/PLANTBATCH.md) 与 `results/`。
+器官级管线已跑通实拍数据（跨视图叶片身份匹配 + 无监督 2D 先验生成 + 物理单位标定），
+见 [docs/REAL_ORGAN.md](docs/REAL_ORGAN.md) 与 `results/plant01_v1_organ/`。
 
 **做方法研究？** 5plant 真值基准 + 参数扫描：
 
