@@ -84,16 +84,44 @@ z_range, scale_m_per_unit。
 `plants.csv`（每株候选一行）：segment, rank（按点数降序）, n_pts, area_cm2（像素尺度）,
 cx, cy, h_min, h_max, height（P95-P5）, height_cm, area_cm2_true（尺子标定后）。
 
-单株编号批次约定：rank1 = 目标株（单株视频主株必为最大连通簇）；
+单株编号批次约定：目标株 = **离尺子锚点最近的簇**（见下节）；rank1 仅在
+锚点不可用时作为显式回退（`target_reason=fallback_rank1`）。
 同株多段跨视角取均值，见 `quality.qc.plantbatch_table`。
+
+## 目标株锚定（ruler anchor，2026-12-05）
+
+数据流：标定 → 段级 json → QC 闸 → 器官裁剪，四层落地。
+
+1. **标定**（`calibration/ruler.py`）：多条检测到的尺线两两求交，
+   取支持线数最多的共识交点（`consensus_anchor`，容差内最小二乘重估），
+   输出 `anchor_xyz / anchor_support / anchor_spread`。
+2. **目标株选定**（`batch/segment_pheno.py`）：标定后选离锚点最近的簇为目标株，
+   json 写入 `target_rank / target_reason / target_anchor_dist_m`；
+   超距（`[target] max_anchor_dist_m`，默认 0.15 m）或尺子弱检测时
+   显式回退 rank1 并留审计痕迹。缓存 schema 门禁保证旧 json 自动重算。
+3. **QC 新闸**（`quality/qc.py`）：`anchor_flag` = PASS（anchor 且 support≥2）/
+   WARN（too_far 或尺子弱）/ FAIL（尺子未检出）；总评取三闸最差。
+4. **器官裁剪**（`tools/make_dense_npy.py --anchor-json --anchor-radius-m`）：
+   从段级 json 读锚点（单一事实源），按锚点上方圆柱（默认 0.25 m，
+   底面锚点下 2 cm）裁剪稠密点云，喂给器官级管线。
+
+配置：`configs/plantbatch.toml` 的 `[target]` 段
+（`max_anchor_dist_m`、`anchor_min_support`、`anchor_radius_m`）。
+
+88 段全量刷新分布：38 段 anchor 选中 / 18 段 anchor_too_far / 32 段
+fallback_rank1（多为田块素材与无尺子段）。plant01_v1：support=3、
+锚点 spread 0.067、目标株距锚点 0.077 m、anchor_flag=PASS。
 
 ## 已知限制（诚实清单）
 
-1. 目标株隔离用"最大簇"启发式，未用尺子交叉点锚定；田间杂草场景可能选错株。
-2. 复现性：同株多段 rank1 株高中位偏差约 42%（2026-12 批次实测），
+1. 18 段 `anchor_too_far` 根因未查（疑似多株田块场景尺子靠近邻株或锚点算偏），
+   已在 qc.csv 标记，回退 rank1 仅供参考。
+2. plant01_v2 / plant09_v2 的锚点 support=2 且 spread≈0（<1e-15），
+   疑似两把尺/伪线恰交于一点，可信度存疑，待观察。
+3. 复现性：同株多段 rank1 株高中位偏差约 42%（2026-12 批次实测），
    株间排序可信，单株绝对值误差可达 ±30%。
-3. 24/88 段无有效尺子标定（遮挡或未入镜），只有像素值。
-4. PatchMatch 偶发 CUDA 崩溃（修复 B 兜底）；plant25_v2 穷举重配后注册率仍 0.27，
+4. 24/88 段无有效尺子标定（遮挡或未入镜），只有像素值。
+5. PatchMatch 偶发 CUDA 崩溃（修复 B 兜底）；plant25_v2 穷举重配后注册率仍 0.27，
    已在 qc.csv 标 FAIL。
 
 ## 复现验证

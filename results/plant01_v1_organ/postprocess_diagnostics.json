@@ -2,325 +2,110 @@
   "fragment_merges": [
     {
       "global_id": 0,
-      "fragments": 35,
-      "merged_pairs": 24
-    },
-    {
-      "global_id": 1,
-      "fragments": 29,
-      "merged_pairs": 22
-    },
-    {
-      "global_id": 2,
-      "fragments": 18,
-      "merged_pairs": 5
-    },
-    {
-      "global_id": 3,
-      "fragments": 12,
-      "merged_pairs": 4
-    },
-    {
-      "global_id": 4,
-      "fragments": 17,
-      "merged_pairs": 13
+      "fragments": 14,
+      "merged_pairs": 9
     },
     {
       "global_id": 5,
-      "fragments": 11,
-      "merged_pairs": 3
+      "fragments": 4,
+      "merged_pairs": 0
     },
     {
       "global_id": 6,
-      "fragments": 51,
-      "merged_pairs": 28
-    },
-    {
-      "global_id": 7,
-      "fragments": 16,
-      "merged_pairs": 11
-    },
-    {
-      "global_id": 8,
-      "fragments": 19,
-      "merged_pairs": 7
+      "fragments": 9,
+      "merged_pairs": 4
     },
     {
       "global_id": 9,
-      "fragments": 22,
-      "merged_pairs": 7
-    },
-    {
-      "global_id": 10,
       "fragments": 10,
-      "merged_pairs": 3
-    },
-    {
-      "global_id": 11,
-      "fragments": 19,
-      "merged_pairs": 4
-    },
-    {
-      "global_id": 12,
-      "fragments": 19,
-      "merged_pairs": 10
+      "merged_pairs": 0
     },
     {
       "global_id": 13,
-      "fragments": 18,
-      "merged_pairs": 14
-    },
-    {
-      "global_id": 14,
-      "fragments": 5,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 15,
       "fragments": 9,
       "merged_pairs": 2
-    },
-    {
-      "global_id": 16,
-      "fragments": 10,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 17,
-      "fragments": 10,
-      "merged_pairs": 4
     },
     {
       "global_id": 18,
-      "fragments": 7,
-      "merged_pairs": 2
-    },
-    {
-      "global_id": 19,
-      "fragments": 9,
-      "merged_pairs": 4
-    },
-    {
-      "global_id": 20,
-      "fragments": 12,
-      "merged_pairs": 2
-    },
-    {
-      "global_id": 21,
-      "fragments": 4,
-      "merged_pairs": 1
+      "fragments": 8,
+      "merged_pairs": 6
     },
     {
       "global_id": 22,
-      "fragments": 11,
-      "merged_pairs": 4
-    },
-    {
-      "global_id": 23,
-      "fragments": 12,
+      "fragments": 5,
       "merged_pairs": 2
     },
     {
       "global_id": 24,
-      "fragments": 6,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 25,
-      "fragments": 17,
-      "merged_pairs": 9
-    },
-    {
-      "global_id": 26,
-      "fragments": 7,
-      "merged_pairs": 5
+      "fragments": 2,
+      "merged_pairs": 0
     },
     {
       "global_id": 27,
-      "fragments": 3,
+      "fragments": 2,
       "merged_pairs": 1
     },
     {
       "global_id": 28,
-      "fragments": 3,
+      "fragments": 2,
       "merged_pairs": 0
-    },
-    {
-      "global_id": 29,
-      "fragments": 8,
-      "merged_pairs": 4
-    },
-    {
-      "global_id": 30,
-      "fragments": 6,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 31,
-      "fragments": 9,
-      "merged_pairs": 5
     },
     {
       "global_id": 32,
-      "fragments": 15,
-      "merged_pairs": 4
-    },
-    {
-      "global_id": 33,
-      "fragments": 10,
-      "merged_pairs": 10
+      "fragments": 5,
+      "merged_pairs": 0
     },
     {
       "global_id": 34,
-      "fragments": 23,
-      "merged_pairs": 17
+      "fragments": 9,
+      "merged_pairs": 1
     },
     {
       "global_id": 35,
-      "fragments": 34,
-      "merged_pairs": 34
-    },
-    {
-      "global_id": 37,
-      "fragments": 8,
-      "merged_pairs": 2
-    },
-    {
-      "global_id": 38,
-      "fragments": 28,
-      "merged_pairs": 22
-    },
-    {
-      "global_id": 39,
-      "fragments": 7,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 40,
-      "fragments": 2,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 41,
-      "fragments": 4,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 42,
-      "fragments": 3,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 43,
-      "fragments": 6,
-      "merged_pairs": 4
-    },
-    {
-      "global_id": 44,
-      "fragments": 2,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 45,
-      "fragments": 3,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 46,
-      "fragments": 5,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 47,
-      "fragments": 18,
-      "merged_pairs": 18
-    },
-    {
-      "global_id": 48,
-      "fragments": 4,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 49,
-      "fragments": 2,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 50,
-      "fragments": 5,
-      "merged_pairs": 2
-    },
-    {
-      "global_id": 51,
-      "fragments": 7,
+      "fragments": 13,
       "merged_pairs": 6
     },
     {
-      "global_id": 59,
-      "fragments": 3,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 63,
-      "fragments": 2,
-      "merged_pairs": 1
-    },
-    {
-      "global_id": 64,
+      "global_id": 38,
       "fragments": 7,
       "merged_pairs": 2
     },
     {
-      "global_id": 65,
+      "global_id": 47,
       "fragments": 4,
-      "merged_pairs": 3
+      "merged_pairs": 0
     },
     {
-      "global_id": 66,
-      "fragments": 2,
-      "merged_pairs": 1
+      "global_id": 54,
+      "fragments": 3,
+      "merged_pairs": 0
     },
     {
-      "global_id": 67,
-      "fragments": 6,
-      "merged_pairs": 8
+      "global_id": 64,
+      "fragments": 8,
+      "merged_pairs": 4
     },
     {
-      "global_id": 71,
-      "fragments": 2,
-      "merged_pairs": 1
+      "global_id": 69,
+      "fragments": 3,
+      "merged_pairs": 0
+    },
+    {
+      "global_id": 77,
+      "fragments": 4,
+      "merged_pairs": 5
     },
     {
       "global_id": 80,
-      "fragments": 3,
+      "fragments": 2,
       "merged_pairs": 0
     },
     {
       "global_id": 81,
       "fragments": 2,
       "merged_pairs": 0
-    },
-    {
-      "global_id": 91,
-      "fragments": 2,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 92,
-      "fragments": 2,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 93,
-      "fragments": 2,
-      "merged_pairs": 0
-    },
-    {
-      "global_id": 98,
-      "fragments": 4,
-      "merged_pairs": 1
     }
   ],
-  "measurement_points": 470372,
-  "visualization_points": 800000
+  "measurement_points": 163604,
+  "visualization_points": 411055
 }
