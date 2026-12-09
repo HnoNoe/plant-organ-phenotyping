@@ -1,0 +1,8 @@
+[dataset]
+name = "plant29_v2"
+masks_dir = "/home/camevian/organ_runs/plant29_v2/masks"
+sparse_dir = "/home/camevian/plantbatch/recon_plant29_v2/sparse/0"
+dense_path = "/home/camevian/organ_runs/plant29_v2/dense.npy"
+dense_gt = false
+stem_label = 0
+scale_m_per_unit = 0.07805
