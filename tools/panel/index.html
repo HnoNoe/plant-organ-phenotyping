@@ -67,10 +67,11 @@
       <div id="glbar">
         <label>点大小 <input type="range" id="psize" min="1" max="10" value="3" style="width:90px"></label>
         <label>着色 <select id="cmode">
-          <option value="label" selected>器官标注</option>
-          <option value="rgb">原始照片色</option>
+          <option value="rgb" selected>原始照片色</option>
+          <option value="label">器官标注</option>
           <option value="height">按高度</option>
         </select></label>
+        <label id="radiusWrap" style="display:none">范围 <input type="range" id="radius" min="0.10" max="0.80" step="0.05" value="0.30" style="width:80px"><span id="radiusV" class="muted">0.30m</span></label>
         <label><input type="checkbox" id="cropplant" checked> 只看中心植株</label>
         <label><input type="checkbox" id="spin" checked> 旋转</label>
         <span class="muted" id="glstat"></span>
@@ -186,10 +187,27 @@ async function loadCloud(seg){
     const arr = new Float32Array(buf, 4, n * 7);   // x,y,z,label,r,g,b
     const crop = document.getElementById("cropplant").checked;
     const cmode = document.getElementById("cmode").value;
+    // 尺子锚点：有则显示范围滑块，按锚点轴线圆柱过滤
+    let anchor = null, rUnits = 0;
+    try {
+      const ar = await fetch(API + "/api/anchor/" + seg);
+      if (ar.ok) {
+        const ad = await ar.json();
+        anchor = ad.anchor;
+        rUnits = (+document.getElementById("radius").value) / ad.scale_m_per_unit;
+        document.getElementById("radiusWrap").style.display = "";
+      } else {
+        document.getElementById("radiusWrap").style.display = "none";
+      }
+    } catch(e) { document.getElementById("radiusWrap").style.display = "none"; }
     const hasLabels = (function(){ for (let i = 3; i < Math.min(n, 50000) * 7; i += 7) if (arr[i] >= 0) return true; return false; })();
     const kept = [];
     for (let i = 0; i < n; i++) {
       if (crop && hasLabels && arr[i*7+3] < 0) continue;   // 只看中心植株：过滤地面/未标注
+      if (anchor) {
+        const dx = arr[i*7] - anchor[0], dy = arr[i*7+1] - anchor[1];
+        if (dx*dx + dy*dy > rUnits*rUnits) continue;       // 锚点圆柱范围
+      }
       kept.push(i);
     }
     const nk = kept.length;
@@ -239,6 +257,10 @@ document.getElementById("psize").oninput = function(){
   if (cloudObj) cloudObj.material.size = this.value;
 };
 document.getElementById("cropplant").onchange = function(){
+  if (cur) loadCloud(cur);
+};
+document.getElementById("radius").oninput = function(){
+  document.getElementById("radiusV").textContent = (+this.value).toFixed(2) + "m";
   if (cur) loadCloud(cur);
 };
 document.getElementById("cmode").onchange = function(){

@@ -221,6 +221,46 @@ def orient_up(pts, lab, seg):
     return pts @ R.T
 
 
+def mark_ground(pts, lab, span_frac: float = 0.06, margin_frac: float = 0.015,
+                iters: int = 300, seed: int = 0):
+    """把最低处 z 方向的地面/盆土平面内点标为未标注(label=-1)。
+
+    原始重建 z 即竖直向上（51 段验证），地面必然在 z 最低处：
+    取底部候选带做 RANSAC 平面，平面以上 margin 以下的点判为地面。
+    """
+    z = pts[:, 2]
+    span = float(z.max() - z.min())
+    if span <= 0:
+        return
+    zbot = np.percentile(z, 2)
+    cand = pts[z < zbot + span * span_frac]
+    if len(cand) < 500:
+        return
+    rng = np.random.RandomState(seed)
+    P = cand if len(cand) <= 30000 else cand[rng.choice(len(cand), 30000, replace=False)]
+    thr = span * 0.01
+    best_n, best_c, best_inl = None, None, 0
+    for _ in range(iters):
+        i, j, k = rng.randint(0, len(P), 3)
+        nrm = np.cross(P[j] - P[i], P[k] - P[i])
+        ln = np.linalg.norm(nrm)
+        if ln < 1e-12:
+            continue
+        n = nrm / ln
+        if abs(n[2]) < 0.8:      # 地面近平水平（z-up 坐标系）
+            continue
+        inl = int((np.abs((P - P[i]) @ n) < thr).sum())
+        if inl > best_inl:
+            best_n, best_c, best_inl = n, P[i], inl
+    if best_n is None or best_inl < len(P) * 0.2:
+        return
+    if best_n[2] < 0:            # 保证法向朝上
+        best_n = -best_n
+    z0 = float(np.median(P[np.abs((P - best_c) @ best_n) < thr * 2] @ best_n))
+    ground = (pts @ best_n) < z0 + span * margin_frac
+    lab[ground] = -1.0
+
+
 def cloud_bytes(seg):
     """uint32 n + n*7 f32 (x,y,z,label,r,g,b)。已旋转至 z 轴竖直向上。
 
@@ -251,7 +291,9 @@ def cloud_bytes(seg):
             lab = np.full(len(pts), -1.0)
             lab[idx[ok]] = l2[ok]
     # 原始 COLMAP 重建即 z 轴竖直（地面在 z 最低处，全部 51 段已验证）：
-    # 不做任何旋转，identity 显示。
+    # 不做任何旋转，identity 显示。地面/盆土在最低 z 带 RANSAC 出来后标为未标注，
+    # 默认"只看中心植株"即自动隐藏，原色模式全量查看时仍显示真实地面颜色。
+    mark_ground(pts, lab)
     n = len(pts)
     if n > CLOUD_CAP:
         idx = np.random.RandomState(0).choice(n, CLOUD_CAP, replace=False)
@@ -312,6 +354,17 @@ class H(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(dict(
                     segment=seg, pheno=read_json(os.path.join(PHENO, seg + ".json")),
                     traits=load_traits(seg)), ensure_ascii=False).encode())
+                return
+            if path.startswith("/api/anchor/"):
+                seg = path.split("/")[-1]
+                d = read_json(os.path.join(PHENO, seg + ".json")) or {}
+                ruler = d.get("ruler") or {}
+                anchor, scale = ruler.get("anchor_xyz"), d.get("scale_m_per_unit")
+                if anchor and scale:
+                    self._send(200, json.dumps(
+                        {"anchor": anchor, "scale_m_per_unit": scale}).encode())
+                else:
+                    self._send(404, b"{}")
                 return
             if path.startswith("/api/cloud/"):
                 seg = path.split("/")[-1]
