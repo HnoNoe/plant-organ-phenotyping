@@ -7,14 +7,18 @@
   html,body { margin:0; height:100%; background:#0d1117; color:#dbe4f0;
               font:13px/1.4 system-ui,sans-serif; overflow:hidden; }
   #list { position:fixed; left:0; top:0; bottom:0; width:230px; overflow-y:auto;
-          background:#141b26; border-right:1px solid #263043; padding:8px; }
+          background:#141b26; border-right:1px solid #263043; padding:8px; box-sizing:border-box; }
   #list .seg { padding:5px 8px; border-radius:6px; cursor:pointer; }
   #list .seg:hover { background:#1e2837; }
   #list .seg.on { background:#24406b; }
   #list h4 { margin:4px 4px 8px; color:#8a99b0; font-weight:600; }
-  #bar { position:fixed; left:246px; top:10px; display:flex; gap:14px; align-items:center;
-         background:#141b26cc; border:1px solid #263043; border-radius:8px; padding:6px 12px; }
-  #gl { position:fixed; left:230px; right:0; top:0; bottom:0; display:block; }
+  #bar { position:fixed; left:246px; top:10px; display:flex; gap:12px; align-items:center;
+         background:#141b26cc; border:1px solid #263043; border-radius:8px; padding:6px 12px;
+         z-index:5; }
+  #bar button { background:#24406b; color:#dbe4f0; border:1px solid #35548a; border-radius:6px;
+                padding:3px 10px; cursor:pointer; font-size:12px; }
+  #bar button:hover { background:#2d5088; }
+  #gl { position:fixed; left:230px; top:0; }
   .muted { color:#8a99b0; }
 </style>
 <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
@@ -23,76 +27,244 @@
 <body>
 <div id="list"><h4>段（完整 fused.ply）</h4><div id="segs">加载中…</div></div>
 <div id="bar">
-  <label>点大小 <input type="range" id="psize" min="1" max="6" value="2" style="width:80px"></label>
-  <label><input type="checkbox" id="grid" checked> 地面网格</label>
+  <label>点大小 <input type="range" id="psize" min="1" max="6" value="2" style="width:70px"></label>
+  <label><input type="checkbox" id="showplant" checked> 植株</label>
+  <label><input type="checkbox" id="showground" checked> 地面</label>
   <label><input type="checkbox" id="spin"> 旋转</label>
-  <button id="reset">重置视角</button>
+  <button id="v3q">3/4 视</button><button id="vtop">顶视</button><button id="vside">侧视</button>
   <span class="muted" id="stat"></span>
 </div>
 <canvas id="gl"></canvas>
 <script>
 const API = "http://localhost:8613";
-let scene, camera, renderer, controls, obj = null, grid = null;
-let cur = null;
+const LIST_W = 230;
+let scene, camera, renderer, controls;
+let plantObj = null, groundObj = null, grid = null;
+let cur = null, curData = null;
 
 function init() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0d1117);
   camera = new THREE.PerspectiveCamera(55, 1, 0.01, 5000);
-  renderer = new THREE.WebGLRenderer({canvas: document.getElementById("gl"), preserveDrawingBuffer: true, antialias: true});
+  renderer = new THREE.WebGLRenderer({canvas: document.getElementById("gl"), antialias: true});
   controls = new THREE.OrbitControls(camera, renderer.domElement);
   controls.autoRotateSpeed = 1.2;
   window.addEventListener("resize", resize); resize();
   (function loop(){ requestAnimationFrame(loop);
     controls.autoRotate = document.getElementById("spin").checked;
     controls.update(); renderer.render(scene, camera); })();
-  document.getElementById("psize").oninput = e => { if (obj) obj.material.size = +e.target.value; };
-  document.getElementById("grid").onchange = () => { if (grid) grid.visible = document.getElementById("grid").checked; };
-  document.getElementById("reset").onclick = () => { if (obj) frame(); };
+  document.getElementById("psize").oninput = rebuild;
+  ["showplant","showground"].forEach(id =>
+    document.getElementById(id).onchange = rebuild);
+  document.getElementById("v3q").onclick = () => view(1.1, 0.7, 1.1);
+  document.getElementById("vtop").onclick = () => view(0.02, 1.6, 0.02);
+  document.getElementById("vside").onclick = () => view(1.5, 0.15, 0.02);
 }
 function resize() {
-  const c = document.getElementById("gl");
-  const w = c.clientWidth || innerWidth - 230, h = c.clientHeight || innerHeight;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  const w = Math.max(window.innerWidth - LIST_W, 320),
+        h = Math.max(window.innerHeight, 240);
+  renderer.setSize(w, h);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
 }
-function frame() {
-  const bs = obj.geometry.boundingSphere, c = bs.center, r = Math.max(bs.radius, 1e-6);
-  camera.position.set(c.x + r * 1.1, c.y + r * 0.7, c.z + r * 1.1);   // y-up 渲染器
-  camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
-  controls.target.set(c.x, c.y, c.z); controls.update();
+
+// 解 3x3 对称正定方程（高斯消元），用于地面平面最小二乘拟合
+function solve3(A, b) {
+  const M = [A[0][0],A[0][1],A[0][2],b[0],
+             A[1][0],A[1][1],A[1][2],b[1],
+             A[2][0],A[2][1],A[2][2],b[2]];
+  for (let c = 0; c < 3; c++) {
+    let p = c;
+    for (let r2 = c+1; r2 < 3; r2++) if (Math.abs(M[r2*4+c]) > Math.abs(M[p*4+c])) p = r2;
+    for (let k = 0; k < 4; k++) { const t = M[c*4+k]; M[c*4+k] = M[p*4+k]; M[p*4+k] = t; }
+    for (let r2 = c+1; r2 < 3; r2++) {
+      const f = M[r2*4+c] / M[c*4+c];
+      for (let k = c; k < 4; k++) M[r2*4+k] -= f * M[c*4+k];
+    }
+  }
+  const x = [0,0,0];
+  for (let r2 = 2; r2 >= 0; r2--) {
+    let s = M[r2*4+3];
+    for (let k = r2+1; k < 3; k++) s -= M[r2*4+k] * x[k];
+    x[r2] = s / M[r2*4+r2];
+  }
+  return x;
 }
+
+// 三点采样 RANSAC 平面（在点集 P 上），返回 {n, c, inl}
+function ransacPlane(P, thr, iters, seed) {
+  let s = seed >>> 0 || 1;
+  const rnd = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const m = P.length / 3;
+  let best = null;
+  for (let t = 0; t < iters; t++) {
+    const i = Math.floor(rnd()*m)*3, j = Math.floor(rnd()*m)*3, k = Math.floor(rnd()*m)*3;
+    const ux=P[j]-P[i], uy=P[j+1]-P[i+1], uz=P[j+2]-P[i+2];
+    const vx=P[k]-P[i], vy=P[k+1]-P[i+1], vz=P[k+2]-P[i+2];
+    let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+    const ln=Math.hypot(nx,ny,nz);
+    if (ln<1e-12) continue;
+    nx/=ln; ny/=ln; nz/=ln;
+    let inl=0;
+    for (let p=0; p<m; p++) {
+      const d=Math.abs((P[p*3]-P[i])*nx+(P[p*3+1]-P[i+1])*ny+(P[p*3+2]-P[i+2])*nz);
+      if (d<thr) inl++;
+    }
+    if (!best || inl>best.inl) best={n:[nx,ny,nz], c:[P[i],P[i+1],P[i+2]], inl};
+  }
+  return best;
+}
+
 async function load(seg) {
   cur = seg;
   document.getElementById("stat").textContent = "加载 " + seg + " …";
-  const buf = await (await fetch(API + "/api/fullcloud/" + seg)).arrayBuffer();
-  const n = new Uint32Array(buf, 0, 1)[0];
-  const a = new Float32Array(buf, 4, n * 6);   // x,y,z,r,g,b（原始坐标，z 竖直）
-  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  const resp = await fetch(API + "/api/fullcloud/" + seg);
+  if (!resp.ok) {
+    document.getElementById("stat").textContent = seg + " ：无 fused.ply（该段未重建稠密点云）";
+    return;
+  }
+  const buf = await resp.arrayBuffer();
+  const n = Math.min(new Uint32Array(buf, 0, 1)[0], Math.floor((buf.byteLength - 4) / 6));
+  if (n <= 0) { document.getElementById("stat").textContent = seg + " ：点云为空"; return; }
+  const a = new Float32Array(buf, 4, n * 6);
+  const ground = new Uint8Array(n);
+  let ng = 0;
+  for (let i = 0; i < n; i++) {
+    const r = a[i*6+3], g = a[i*6+4], b = a[i*6+5];
+    ground[i] = (g - (r + b) / 2) < 14 ? 1 : 0;   // 非绿 = 地面类
+    ng += ground[i];
+  }
+  // --- 建系：橙色尺子点 PCA（与已验证 Python 流程完全镜像）---
+  // 协方差最小特征向量 = 尺子平面法向 = 重力；cc = 橙色点投影中位数
+  let nx = 0, ny = 0, nz = 1, cc = 0;
+  {
+    const idx = [];
+    for (let i = 0; i < n; i++) {
+      const r = a[i*6+3], g = a[i*6+4], b = a[i*6+5];
+      if (r > 140 && r > g + 25 && g > b + 20 && b < 130) idx.push(i);
+    }
+    if (idx.length >= 2000) {
+      const m = idx.length;
+      let mx = 0, my = 0, mz = 0;
+      for (const i of idx) { mx += a[i*6]; my += a[i*6+1]; mz += a[i*6+2]; }
+      mx /= m; my /= m; mz /= m;
+      // C 布局: [11,12,13, 21,22,23, 31,32,33]
+      const C = [0,0,0, 0,0,0, 0,0,0];
+      for (const i of idx) {
+        const dx = a[i*6]-mx, dy = a[i*6+1]-my, dz = a[i*6+2]-mz;
+        C[0]+=dx*dx; C[1]+=dx*dy; C[2]+=dx*dz;
+        C[4]+=dy*dy; C[5]+=dy*dz; C[8]+=dz*dz;
+      }
+      C[3]=C[1]; C[6]=C[2]; C[7]=C[5];
+      const mul = (M,v) => [
+        M[0]*v[0]+M[1]*v[1]+M[2]*v[2],
+        M[3]*v[0]+M[4]*v[1]+M[5]*v[2],
+        M[6]*v[0]+M[7]*v[1]+M[8]*v[2]];
+      const nrm = v => { const l = Math.hypot(v[0],v[1],v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; };
+      const power = M => {
+        let v = nrm([1, 0.5, 0.3]);
+        for (let it = 0; it < 200; it++) v = nrm(mul(M, v));
+        return v;
+      };
+      // 最大特征向量
+      const v1 = power(C);
+      // 收缩：C2 = C - lam * v1 v1^T
+      const Cv1 = mul(C, v1);
+      const lam = v1[0]*Cv1[0] + v1[1]*Cv1[1] + v1[2]*Cv1[2];
+      const vv = [v1[0]*v1[0], v1[0]*v1[1], v1[0]*v1[2],
+                  v1[1]*v1[0], v1[1]*v1[1], v1[1]*v1[2],
+                  v1[2]*v1[0], v1[2]*v1[1], v1[2]*v1[2]];
+      const C2 = C.map((c,k) => c - lam*vv[k]);
+      const v2 = power(C2);
+      // 最小特征向量 = v1 × v2
+      let tx = v1[1]*v2[2]-v1[2]*v2[1],
+          ty = v1[2]*v2[0]-v1[0]*v2[2],
+          tz = v1[0]*v2[1]-v1[1]*v2[0];
+      const tl = Math.hypot(tx,ty,tz) || 1;
+      nx = tx/tl; ny = ty/tl; nz = tz/tl;
+      // 平面常数 = 橙色点投影中位数
+      const ds = new Float64Array(m);
+      for (let k = 0; k < m; k++) {
+        const i = idx[k];
+        ds[k] = a[i*6]*nx + a[i*6+1]*ny + a[i*6+2]*nz;
+      }
+      const dsc = Array.from(ds).sort((x,y)=>x-y);
+      cc = dsc[Math.floor(m/2)];
+      // 方向：全部点多数应在尺子平面下方（地面在下），否则翻转
+      const step0 = Math.max(1, Math.floor(n / 60000));
+      let above = 0, tot = 0;
+      for (let i = 0; i < n; i += step0) {
+        tot++;
+        if ((a[i*6]*nx + a[i*6+1]*ny + a[i*6+2]*nz) > cc) above++;
+      }
+      if (tot && above / tot > 0.5) { nx=-nx; ny=-ny; nz=-nz; cc=-cc; }
+    }
+  }
+  // 行基 R = [e1, e2, n]
+  window._up = [nx, ny, nz, cc];
+  let ref = Math.abs(nx) < 0.9 ? [1,0,0] : [0,1,0];
+  let e1x = ny*ref[2]-nz*ref[1], e1y = nz*ref[0]-nx*ref[2], e1z = nx*ref[1]-ny*ref[0];
+  const e1l = Math.hypot(e1x,e1y,e1z); e1x/=e1l; e1y/=e1l; e1z/=e1l;
+  const e2x = ny*e1z - nz*e1y, e2y = nz*e1x - nx*e1z, e2z = nx*e1y - ny*e1x;
+  // 旋转全部点（THREE y-up：竖直坐标放 y = pos[1]，地面 = y 0）
+  const pos = new Float32Array(n*3), col = new Float32Array(n*3);
   let zmin = Infinity, zmax = -Infinity;
   for (let i = 0; i < n; i++) {
-    pos[i*3]   = a[i*6];        // x -> x
-    pos[i*3+1] = a[i*6+2];      // z -> 渲染 y（竖直向上）
-    pos[i*3+2] = a[i*6+1];      // y -> z
+    const x = a[i*6], y = a[i*6+1], z = a[i*6+2];
+    pos[i*3]   = e1x*x + e1y*y + e1z*z;
+    pos[i*3+1] = nx*x + ny*y + nz*z - cc;   // 竖直 = 渲染 y
+    pos[i*3+2] = e2x*x + e2y*y + e2z*z;
     col[i*3] = a[i*6+3]/255; col[i*3+1] = a[i*6+4]/255; col[i*3+2] = a[i*6+5]/255;
-    const z = a[i*6+2]; if (z < zmin) zmin = z; if (z > zmax) zmax = z;
+    const zz = pos[i*3+1];
+    if (!ground[i]) { if (zz < zmin) zmin = zz; if (zz > zmax) zmax = zz; }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-  if (obj) { scene.remove(obj); obj.geometry.dispose(); }
-  obj = new THREE.Points(g, new THREE.PointsMaterial({
-    size: +document.getElementById("psize").value, sizeAttenuation: false, vertexColors: true }));
-  scene.add(obj);
-  g.computeBoundingSphere();
-  if (grid) scene.remove(grid);
-  const r = g.boundingSphere.radius;
-  grid = new THREE.GridHelper(r * 4, 24, 0x3a4a63, 0x1c2635);   // xoz 平面网格 = 地面
-  grid.position.set(g.boundingSphere.center.x, zmin, g.boundingSphere.center.z);
-  grid.visible = document.getElementById("grid").checked;
-  scene.add(grid);
-  frame();
+  curData = {pos, col, ground, n};
+  rebuild();
   document.getElementById("stat").textContent =
-    n.toLocaleString() + " 点 · 地面 z=" + zmin.toFixed(2) + " · 高 " + (zmax - zmin).toFixed(2);
+    n.toLocaleString() + " 点 · 植株 " + (n-ng).toLocaleString() + " · 地面 " + ng.toLocaleString();
+  view(1.1, 0.7, 1.1);
+}
+function rebuild() {
+  if (!curData) return;
+  const {pos, col, ground, n} = curData;
+  const sp = document.getElementById("showplant").checked,
+        sg = document.getElementById("showground").checked;
+  const size = +document.getElementById("psize").value;
+  const mk = (wantGround) => {
+    let m = 0; for (let i = 0; i < n; i++) if ((ground[i]===1) === wantGround) m++;
+    const p = new Float32Array(m*3), c = new Float32Array(m*3); let k = 0;
+    for (let i = 0; i < n; i++) {
+      if ((ground[i]===1) !== wantGround) continue;
+      p[k*3] = pos[i*3]; p[k*3+1] = pos[i*3+1]; p[k*3+2] = pos[i*3+2];
+      c[k*3] = col[i*3]; c[k*3+1] = col[i*3+1]; c[k*3+2] = col[i*3+2];
+      k++;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(p, 3));
+    g.setAttribute("color", new THREE.BufferAttribute(c, 3));
+    return g;
+  };
+  if (plantObj) { scene.remove(plantObj); plantObj.geometry.dispose(); plantObj = null; }
+  if (groundObj) { scene.remove(groundObj); groundObj.geometry.dispose(); groundObj = null; }
+  if (sp) { plantObj = new THREE.Points(mk(false), new THREE.PointsMaterial({size, sizeAttenuation:false, vertexColors:true})); scene.add(plantObj); }
+  if (sg) { groundObj = new THREE.Points(mk(true), new THREE.PointsMaterial({size, sizeAttenuation:false, vertexColors:true})); scene.add(groundObj); }
+  const main = plantObj || groundObj;
+  if (grid) { scene.remove(grid); grid = null; }
+  if (main) {
+    main.geometry.computeBoundingSphere();
+    const bs = main.geometry.boundingSphere;
+    grid = new THREE.GridHelper(bs.radius * 4, 24, 0x3a4a63, 0x1c2635);
+    grid.position.set(bs.center.x, 0, bs.center.z);   // 网格 = 建系后的 xoy 地面
+    scene.add(grid);
+  }
+}
+function view(dx, dy, dz) {
+  const main = plantObj || groundObj;
+  if (!main) return;
+  main.geometry.computeBoundingSphere();
+  const bs = main.geometry.boundingSphere, c = bs.center, r = Math.max(bs.radius, 1e-6);
+  camera.position.set(c.x + r*dx, c.y + r*dy, c.z + r*dz);
+  camera.near = r/100; camera.far = r*100; camera.updateProjectionMatrix();
+  controls.target.set(c.x, c.y, c.z); controls.update();
 }
 (async () => {
   init();
