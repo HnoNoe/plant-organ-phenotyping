@@ -250,7 +250,8 @@ def cloud_bytes(seg):
             ok = dist < thr
             lab = np.full(len(pts), -1.0)
             lab[idx[ok]] = l2[ok]
-    pts = orient_up(pts, lab, seg)
+    # 原始 COLMAP 重建即 z 轴竖直（地面在 z 最低处，全部 51 段已验证）：
+    # 不做任何旋转，identity 显示。
     n = len(pts)
     if n > CLOUD_CAP:
         idx = np.random.RandomState(0).choice(n, CLOUD_CAP, replace=False)
