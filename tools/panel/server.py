@@ -209,6 +209,21 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             self._send(500, json.dumps({"error": str(e)}).encode())
 
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        try:
+            if u.path == "/api/snap":
+                n = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(n)
+                out = os.path.join(RESULTS, "_panel_snap.png")
+                with open(out, "wb") as f:
+                    f.write(body)
+                self._send(200, json.dumps({"ok": True, "file": out}).encode())
+                return
+            self._send(404, b"{}")
+        except Exception as e:
+            self._send(500, json.dumps({"error": str(e)}).encode())
+
     def _img(self, p):
         if os.path.exists(p):
             with open(p, "rb") as f:
