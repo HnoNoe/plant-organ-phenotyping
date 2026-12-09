@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>GeoProMatch 工作面板</title>
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<style>
+  :root { --bg:#0f1419; --panel:#1a2230; --line:#2a3648; --fg:#dbe4f0; --dim:#8a99b0;
+          --ok:#3fb96f; --warn:#e0a83c; --bad:#e05c5c; --acc:#4c9aff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:13px/1.5 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--fg); height:100vh; display:flex; flex-direction:column; overflow:hidden;}
+  header { display:flex; align-items:center; gap:12px; padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0; }
+  header .dot { width:9px; height:9px; border-radius:50%; background:var(--bad); }
+  header .dot.on { background:var(--ok); }
+  header button { background:var(--acc); color:#fff; border:0; border-radius:5px; padding:5px 12px; cursor:pointer; }
+  #main { flex:1; display:flex; min-height:0; }
+  #side { width:380px; border-right:1px solid var(--line); display:flex; flex-direction:column; background:var(--panel); }
+  #side input { margin:8px; padding:6px 9px; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:5px; }
+  #segs { flex:1; overflow-y:auto; }
+  .seg { padding:7px 10px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .seg:hover { background:#232d40; }
+  .seg.active { background:#25355a; border-left:3px solid var(--acc); }
+  .seg .t { display:flex; justify-content:space-between; }
+  .seg .meta { color:var(--dim); font-size:11px; margin-top:2px; }
+  .badge { font-size:10px; padding:1px 7px; border-radius:8px; }
+  .b-ok { background:#12351f; color:var(--ok); } .b-warn { background:#3a2f12; color:var(--warn); }
+  .b-bad { background:#3d1717; color:var(--bad); } .b-dim { background:#242c3a; color:var(--dim); }
+  #view { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #tabs { display:flex; gap:2px; background:var(--panel); border-bottom:1px solid var(--line); padding:0 10px; }
+  #tabs div { padding:8px 16px; cursor:pointer; color:var(--dim); border-bottom:2px solid transparent; }
+  #tabs div.on { color:var(--fg); border-bottom-color:var(--acc); }
+  #content { flex:1; overflow:auto; position:relative; min-height:0; }
+  #gl { width:100%; height:100%; display:block; }
+  #glbar { position:absolute; top:8px; left:10px; z-index:5; display:flex; gap:10px; align-items:center;
+           background:rgba(20,26,38,.85); padding:6px 10px; border-radius:6px; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th,td { padding:5px 9px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel); color:var(--dim); font-weight:600; }
+  .pane { padding:12px 16px; } .imgs img { max-width:100%; border:1px solid var(--line); border-radius:6px; margin:8px 0; }
+  h3 { margin:14px 0 6px; } .muted { color:var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>GeoProMatch 工作面板</h1>
+  <span class="muted" id="hstat">连接中…</span>
+  <span style="flex:1"></span>
+  <button onclick="refresh()">刷新</button>
+</header>
+<div id="main">
+  <div id="side">
+    <input id="q" placeholder="搜索段名，如 plant01" oninput="renderSegs()">
+    <div id="segs"></div>
+  </div>
+  <div id="view">
+    <div id="tabs">
+      <div data-t="cloud" class="on">3D 点云</div>
+      <div data-t="organs">器官性状</div>
+      <div data-t="pheno">株级表型</div>
+      <div data-t="imgs">图像</div>
+      <div data-t="batch">批次总览</div>
+    </div>
+    <div id="content">
+      <div id="glbar">
+        <label>点大小 <input type="range" id="psize" min="1" max="8" value="2" style="width:90px"></label>
+        <label><input type="checkbox" id="showall"> 显示全部点（含地面/未标注）</label>
+        <span class="muted" id="glstat"></span>
+      </div>
+      <canvas id="gl"></canvas>
+      <div class="pane" id="pane-organs" style="display:none"></div>
+      <div class="pane" id="pane-pheno" style="display:none"></div>
+      <div class="pane imgs" id="pane-imgs" style="display:none"></div>
+      <div class="pane imgs" id="pane-batch" style="display:none"></div>
+    </div>
+  </div>
+</div>
+<script>
+const API = "http://localhost:8613";
+let SEGS = [], cur = null, tab = "cloud";
+let scene, camera, renderer, controls, cloudObj = null;
+
+function fmt(v, d=1){ return (v===null||v===undefined||v==="") ? "—" : (+v).toFixed(d); }
+function qcBadge(r){
+  if (r.qc_target === "anchor") return '<span class="badge b-ok">anchor</span>';
+  if (r.qc_target === "anchor_too_far") return '<span class="badge b-warn">too_far</span>';
+  if (r.qc_target) return '<span class="badge b-bad">' + r.qc_target + '</span>';
+  return '<span class="badge b-dim">no pheno</span>';
+}
+async function refresh(){
+  try {
+    const r = await fetch(API + "/api/segments"); SEGS = await r.json();
+    document.getElementById("dot").className = "dot on";
+    document.getElementById("hstat").textContent = SEGS.length + " 段 · " + SEGS.filter(s=>s.organs).length + " 段有器官产物";
+    renderSegs();
+  } catch(e) {
+    document.getElementById("dot").className = "dot";
+    document.getElementById("hstat").textContent = "数据服务未启动（localhost:8613）";
+  }
+}
+function renderSegs(){
+  const q = document.getElementById("q").value.toLowerCase();
+  const el = document.getElementById("segs"); el.innerHTML = "";
+  SEGS.filter(s => s.segment.toLowerCase().includes(q)).forEach(s => {
+    const d = document.createElement("div");
+    d.className = "seg" + (cur === s.segment ? " active" : "");
+    d.onclick = () => select(s.segment);
+    d.innerHTML = '<div class="t"><b>' + s.segment + '</b> ' + qcBadge(s) + '</div>' +
+      '<div class="meta">' + (s.organs ? ('器官 ' + s.organs + ' · 株高 ' + fmt(s.height_cm) + ' cm · 叶面积 ' + fmt(s.leaf_area,0) + ' cm²') : '器官管线未跑') +
+      (s.crop_out ? (' · 裁剪 ' + ((s.crop_in/s.crop_out)||0).toFixed(0) + '→' + (s.crop_out/10000).toFixed(0) + '万') : '') + '</div>';
+    el.appendChild(d);
+  });
+}
+async function select(seg){
+  cur = seg; renderSegs();
+  const d = await fetch(API + "/api/segment/" + seg).then(r=>r.json());
+  renderPanes(d);
+  if (tab === "cloud") loadCloud(seg);
+}
+function renderPanes(d){
+  const tr = d.traits || [];
+  document.getElementById("pane-organs").innerHTML =
+    '<h3>' + d.segment + ' · 器官性状</h3>' + (tr.length ?
+    '<table><tr><th>ID</th><th>类型</th><th>点数</th><th>面积 cm²</th><th>叶长 cm</th><th>叶宽 cm</th><th>倾角°</th></tr>' +
+    tr.map(t => '<tr><td>' + t.global_id + '</td><td>' + t.type + '</td><td>' + t.n_points + '</td><td>' + fmt(t.area) + '</td>' +
+      '<td>' + fmt(t.length) + '</td><td>' + fmt(t.width) + '</td><td>' + fmt(t.inclination_deg) + '</td></tr>').join("") + '</table>'
+    : '<p class="muted">无器官产物</p>');
+  const p = d.pheno || {};
+  document.getElementById("pane-pheno").innerHTML =
+    '<h3>' + d.segment + ' · 株级表型（pheno_out）</h3>' +
+    '<table><tr><th>字段</th><th>值</th></tr>' +
+    [['目标株选定', p.target_reason], ['锚点支持线数', (p.ruler||{}).anchor_support],
+     ['尺度因子 m/单位', fmt(p.scale_m_per_unit,5)], ['植株簇数', p.n_plants],
+     ['绿色点数', p.green_pts], ['裁剪 n_in', (p.crop||{}).n_in], ['裁剪 n_out', (p.crop||{}).n_out],
+     ['锚点 dist m', p.target_anchor_dist_m]
+    ].map(kv => '<tr><td>' + kv[0] + '</td><td>' + (kv[1] == null ? '—' : kv[1]) + '</td></tr>').join("") + '</table>' +
+    (p.plants ? '<h3>簇列表（前 10）</h3><table><tr><th>#</th><th>点数</th><th>面积 cm²</th><th>株高 cm</th><th>目标</th></tr>' +
+      p.plants.slice(0,10).map(function(pl,i){return '<tr><td>'+(i+1)+'</td><td>'+pl.n_pts+'</td><td>'+(pl.area_cm2_true==null?'—':pl.area_cm2_true)+'</td>'+
+        '<td>'+(pl.height_cm==null?'—':pl.height_cm)+'</td><td>'+(pl.is_target?'✔':'')+'</td></tr>';}).join("")+'</table>' : '');
+  document.getElementById("pane-imgs").innerHTML =
+    '<h3>' + d.segment + ' · 图像</h3><p class="muted">株级俯视（分割标注）</p>' +
+    '<img src="' + API + '/api/img/pheno/' + d.segment + '" onerror="this.style.display=\'none\'">';
+  document.getElementById("pane-batch").innerHTML =
+    '<h3>批次总览（results/ 实时文件）</h3>' +
+    '<h3>株高-叶面积散点（QC 过滤后）</h3><img src="' + API + '/api/img/results/organs_batch_height_area.png">' +
+    '<h3>同株多段一致性</h3><img src="' + API + '/api/img/results/organs_batch_consistency.png">' +
+    '<h3>误差归因对比（plant02/14/15）</h3><img src="' + API + '/api/img/results/error_attribution_clouds.png">';
+}
+function initGL(){
+  const cv = document.getElementById("gl");
+  renderer = new THREE.WebGLRenderer({canvas: cv, antialias: false});
+  scene = new THREE.Scene(); scene.background = new THREE.Color(0x0f1419);
+  camera = new THREE.PerspectiveCamera(55, 2, 0.01, 5000);
+  controls = new THREE.OrbitControls(camera, cv);
+  scene.add(new THREE.AmbientLight(0xffffff, 1));
+  scene.add(new THREE.AxesHelper(1));
+  window.addEventListener("resize", resize); resize();
+  (function loop(){ requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
+}
+function resize(){
+  const c = document.getElementById("content"), cv = document.getElementById("gl");
+  if (cv.style.display === "none") return;
+  const w = c.clientWidth, h = c.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+async function loadCloud(seg){
+  document.getElementById("glstat").textContent = "加载点云…";
+  try {
+    const buf = await (await fetch(API + "/api/cloud/" + seg)).arrayBuffer();
+    const n = new Uint32Array(buf, 0, 1)[0];
+    const arr = new Float32Array(buf, 4, n * 4);
+    const showAll = document.getElementById("showall").checked;
+    const hasLabels = (function(){ for (let i = 3; i < n * 4; i += 4) if (arr[i] >= 0) return true; return false; })();
+    const kept = [];
+    for (let i = 0; i < n; i++) {
+      if (!showAll && hasLabels && arr[i*4+3] < 0) continue;   // 默认只显示器官标注点
+      kept.push(i);
+    }
+    const nk = kept.length;
+    const pos = new Float32Array(nk * 3), col = new Float32Array(nk * 3);
+    let zmin = Infinity, zmax = -Infinity;
+    for (let i = 0; i < nk; i++){ const z = arr[kept[i]*4+2]; if(z<zmin)zmin=z; if(z>zmax)zmax=z; }
+    const c = new THREE.Color();
+    for (let i = 0; i < nk; i++){
+      const k = kept[i];
+      pos[i*3] = arr[k*4]; pos[i*3+1] = arr[k*4+2]; pos[i*3+2] = arr[k*4+1];
+      const lab = arr[k*4+3];
+      if (lab < 0) c.setHex(0x39445a);
+      else c.setHSL(((lab * 0.6180339887) % 1 + 1) % 1, 0.62, 0.55);
+      col[i*3] = c.r; col[i*3+1] = c.g; col[i*3+2] = c.b;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    if (cloudObj) { scene.remove(cloudObj); cloudObj.geometry.dispose(); }
+    cloudObj = new THREE.Points(g, new THREE.PointsMaterial({
+      size: +document.getElementById("psize").value * 0.004, vertexColors: true }));
+    scene.add(cloudObj);
+    g.computeBoundingSphere();
+    const ctr = g.boundingSphere.center, r = g.boundingSphere.radius;
+    camera.position.set(ctr.x + r * 1.4, ctr.y + r, ctr.z + r * 1.4);
+    controls.target.copy(ctr);
+    document.getElementById("glstat").textContent =
+      nk.toLocaleString() + (hasLabels ? " 器官点" : " 点(无器官标签,含地面)") + (zmax > zmin ? (' · z 跨度 ' + (zmax-zmin).toFixed(2)) : '');
+    window._cloud = {n: n, zmin: zmin, zmax: zmax, pos: pos};
+  } catch(e) { document.getElementById("glstat").textContent = "点云加载失败"; }
+}
+document.getElementById("psize").oninput = function(){
+  if (cloudObj) cloudObj.material.size = this.value * 0.004;
+};
+document.getElementById("showall").onchange = function(){
+  if (cur) loadCloud(cur);
+};
+document.querySelectorAll("#tabs div").forEach(t => t.onclick = () => {
+  document.querySelectorAll("#tabs div").forEach(x => x.className = "");
+  t.className = "on"; tab = t.dataset.t;
+  document.getElementById("gl").style.display = tab === "cloud" ? "block" : "none";
+  document.getElementById("glbar").style.display = tab === "cloud" ? "flex" : "none";
+  ["organs","pheno","imgs","batch"].forEach(p =>
+    document.getElementById("pane-" + p).style.display = tab === p ? "block" : "none");
+  if (tab === "cloud") { resize(); if (cur) loadCloud(cur); }
+});
+initGL(); refresh();
+</script>
+</body>
+</html>
