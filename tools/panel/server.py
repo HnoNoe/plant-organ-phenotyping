@@ -97,40 +97,176 @@ def segments():
     return rows
 
 
+def qvec2rotmat(q):
+    """COLMAP 四元数 (qw,qx,qy,qz) -> 3x3 旋转矩阵。"""
+    w, x, y, z = q
+    return np.array([
+        [1 - 2*y*y - 2*z*z, 2*x*y - 2*w*z,     2*x*z + 2*w*y],
+        [2*x*y + 2*w*z,     1 - 2*x*x - 2*z*z, 2*y*z - 2*w*x],
+        [2*x*z - 2*w*y,     2*y*z + 2*w*x,     1 - 2*x*x - 2*y*y]])
+
+
+def _basis_from_up(n):
+    """由单位上向量 n 构造正交行基 [e1,e2,n]。"""
+    a = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0.0, 1, 0])
+    e1 = np.cross(n, a); e1 /= np.linalg.norm(e1)
+    e2 = np.cross(n, e1)
+    return np.stack([e1, e2, n])
+
+
+def ground_up_rotation(pts):
+    """RANSAC 拟合地面/桌面平面，法向量即'上'。返回 R (行基) 或 None。"""
+    rng = np.random.RandomState(0)
+    P = pts if len(pts) <= 60000 else pts[rng.choice(len(pts), 60000, replace=False)]
+    diag = float(np.linalg.norm(P.max(0) - P.min(0)))
+    thr = max(diag * 0.01, 1e-4)
+    best_n, best_inl = None, 0
+    for _ in range(300):
+        i, j, k = rng.randint(0, len(P), 3)
+        v1, v2 = P[j] - P[i], P[k] - P[i]
+        nrm = np.cross(v1, v2)
+        ln = np.linalg.norm(nrm)
+        if ln < 1e-12:
+            continue
+        n = nrm / ln
+        d = np.abs((P - P[i]) @ n)
+        inl = int((d < thr).sum())
+        if inl > best_inl:
+            best_inl, best_n, best_c = inl, n, P[i]
+    if best_n is None or best_inl < len(P) * 0.05:
+        return None
+    # PCA 精化
+    d = np.abs((P - best_c) @ best_n)
+    Q = P[d < thr * 2]
+    if len(Q) < 100:
+        return None
+    cov = np.cov((Q - Q.mean(0)).T)
+    _w, V = np.linalg.eigh(cov)
+    n = V[:, 0]
+    # 方向：平面应在点云底部（沿 n 的 5 分位接近 0 且多数点在其上方）
+    dist = (pts - Q.mean(0)) @ n
+    if np.percentile(dist, 5) > 0 or (dist > 0).mean() < 0.5:
+        n = -n
+    return _basis_from_up(n)
+
+
+def up_rotation(sparse_dir):
+    """相机中心拟合轨道平面 -> 法向量即'上'。返回 (R, cam_z_mean) 或 None。
+
+    R: 3x3 行基 [e1,e2,n]，xyz' = xyz @ R.T 后 z 轴竖直向上。
+    """
+    img_path = os.path.join(sparse_dir, "images.txt")
+    if not os.path.exists(img_path):
+        return None
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                        "..", "..", "src"))
+        from organ_phenotyping.geometry.colmap_io import read_images
+        imgs = read_images(img_path)
+        if len(imgs) < 4:
+            return None
+        ts, qs = [], []
+        for _name, (_cam, qvec, tvec, _p2d, _p3d) in imgs.items():
+            ts.append(tvec); qs.append(qvec)
+        Rs = np.stack([qvec2rotmat(q) for q in qs])
+        Cs = np.einsum("nij,nj->ni", Rs.transpose(0, 2, 1), -np.stack(ts))  # C=-R^T t
+        cov = np.cov(Cs.T)
+        _w, V = np.linalg.eigh(cov)
+        n = V[:, 0]
+        a = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0.0, 1, 0])
+        e1 = np.cross(n, a); e1 /= np.linalg.norm(e1)
+        e2 = np.cross(n, e1)
+        R = np.stack([e1, e2, n])
+        return R, float(Cs[:, 2] @ R[2]) if False else float((Cs @ R[2]).mean())
+    except Exception:
+        return None
+
+
+def stem_up_rotation(pts, lab):
+    """茎点 PCA 主轴 = 竖直方向（禾本科盆栽必然成立）。返回 R 或 None。"""
+    stem = pts[lab == 0]
+    leaf = pts[lab > 0]
+    if len(stem) < 3000 or len(leaf) < 1000:
+        return None
+    sub = stem[np.random.RandomState(0).choice(len(stem), min(40000, len(stem)), replace=False)]
+    cov = np.cov((sub - sub.mean(0)).T)
+    _w, V = np.linalg.eigh(cov)
+    n = V[:, -1]
+    if (leaf.mean(0) - stem.mean(0)) @ n < 0:   # 叶片在茎上方
+        n = -n
+    return _basis_from_up(n)
+
+
+def orient_up(pts, lab, seg):
+    """综合茎主轴 / 地面 RANSAC / 相机轨道估计竖直方向。优先茎主轴。"""
+    R = stem_up_rotation(pts, lab)
+    if R is None:
+        # 有标注时先裁掉标注 bbox 外的背景噪点，提高地面 RANSAC 信噪比
+        p = pts; l = lab
+        if (lab >= 0).sum() > 1000:
+            Q = pts[lab >= 0]
+            lo, hi = Q.min(0), Q.max(0)
+            m = (hi - lo) * 0.35 + 0.02 * np.linalg.norm(hi - lo)
+            keep = ((pts > lo - m) & (pts < hi + m)).all(1)
+            p, l = pts[keep], lab[keep]
+        R = ground_up_rotation(p)
+    if R is None:
+        rot = up_rotation(os.path.join(RECON, f"recon_{seg}", "sparse", "0"))
+        if rot is not None:
+            R, cam_z = rot
+            if cam_z < np.median(pts[:, 2]):
+                R = np.stack([R[0], -R[1], -R[2]])   # 翻转：保持右手系
+    if R is None:
+        return pts
+    return pts @ R.T
+
+
 def cloud_bytes(seg):
-    """uint32 n + n*4 f32 (x,y,z,label)；label=-1 表示未标注（无器官产物时）。"""
+    """uint32 n + n*7 f32 (x,y,z,label,r,g,b)。已旋转至 z 轴竖直向上。
+
+    label=-1 = 未标注；rgb 来自 fused_cropped.ply 原色（与器官点云同点序）。
+    """
     key = seg
     npz = os.path.join(RUNS, seg, "labeled_cloud.npz")
     ply = os.path.join(RECON, f"recon_{seg}", "dense", "fused_cropped.ply")
-    src = npz if os.path.exists(npz) else ply
-    if not src:
+    if not os.path.exists(ply):
         return None
-    mtime = os.path.getmtime(src)
+    mtime = os.path.getmtime(npz if os.path.exists(npz) else ply)
     if key in _cloud_cache and _cloud_cache[key][0] == mtime:
         return _cloud_cache[key][1]
-    if src.endswith(".npz"):
-        d = np.load(src)
-        pts, lab = d["points"].astype("f4"), d["labels"].astype("f4")
-    else:
-        pts, lab = read_ply_xyz(src), None
+    d = read_ply(ply)                       # xyz + rgb 原色
+    pts = np.stack([d["x"], d["y"], d["z"]], 1).astype("f8")
+    rgb = np.stack([d["red"], d["green"], d["blue"]], 1).astype("f4")
+    lab = np.full(len(pts), -1.0)
+    if os.path.exists(npz):
+        z = np.load(npz)
+        p2, l2 = z["points"], z["labels"]
+        if len(p2) == len(pts) and np.abs(p2[:200] - pts[:200]).max() < 1e-4:
+            lab = l2.astype("f8")           # 同点序，直接按索引 join
+        else:                               # 点序不同 -> 最近邻 join（距离过远视为背景）
+            from scipy.spatial import cKDTree
+            dist, idx = cKDTree(pts).query(p2, k=1, workers=-1)
+            thr = np.linalg.norm(pts.max(0) - pts.min(0)) * 0.03 + 1e-9
+            ok = dist < thr
+            lab = np.full(len(pts), -1.0)
+            lab[idx[ok]] = l2[ok]
+    pts = orient_up(pts, lab, seg)
     n = len(pts)
     if n > CLOUD_CAP:
         idx = np.random.RandomState(0).choice(n, CLOUD_CAP, replace=False)
-        pts = pts[idx]
-        lab = lab[idx] if lab is not None else None
-    if lab is None:
-        lab = np.full(len(pts), -1.0, dtype="f4")
+        pts, lab, rgb = pts[idx], lab[idx], rgb[idx]
     buf = io.BytesIO()
     buf.write(struct.pack("<I", len(pts)))
-    buf.write(np.stack([pts[:, 0], pts[:, 1], pts[:, 2], lab], 1).tobytes())
+    buf.write(np.stack([pts[:, 0], pts[:, 1], pts[:, 2], lab,
+                        rgb[:, 0], rgb[:, 1], rgb[:, 2]], 1).astype("f4").tobytes())
     out = buf.getvalue()
     _cloud_cache[key] = (mtime, out)
     return out
 
 
-def read_ply_xyz(path):
-    import numpy as np
+def read_ply(path):
     with open(path, "rb") as f:
+        props, n = None, None
         props, n = [], None
         while True:
             parts = f.readline().decode().strip().split()
@@ -143,8 +279,7 @@ def read_ply_xyz(path):
             elif parts[0] == "end_header":
                 break
         tmap = {"float": "f4", "uchar": "u1", "double": "f8"}
-        arr = np.fromfile(f, dtype=np.dtype([(nm, tmap[ty]) for ty, nm in props]), count=n)
-        return np.stack([arr["x"], arr["y"], arr["z"]], 1).astype("f4")
+        return np.fromfile(f, dtype=np.dtype([(nm, tmap[ty]) for ty, nm in props]), count=n)
 
 
 class H(BaseHTTPRequestHandler):
@@ -213,8 +348,21 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         try:
             if u.path == "/api/snap":
-                n = int(self.headers.get("Content-Length", 0))
-                body = self.rfile.read(n)
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 0:
+                    body = self.rfile.read(n)
+                else:   # chunked 传输：按 chunked 协议读
+                    body = b""
+                    while True:
+                        line = self.rfile.readline().strip()
+                        if not line:
+                            continue
+                        sz = int(line.split(b";")[0], 16)
+                        if sz == 0:
+                            self.rfile.readline()
+                            break
+                        body += self.rfile.read(sz)
+                        self.rfile.readline()
                 out = os.path.join(RESULTS, "_panel_snap.png")
                 with open(out, "wb") as f:
                     f.write(body)
