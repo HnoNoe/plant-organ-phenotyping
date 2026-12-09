@@ -403,8 +403,10 @@ class H(BaseHTTPRequestHandler):
                 ruler = d.get("ruler") or {}
                 anchor, scale = ruler.get("anchor_xyz"), d.get("scale_m_per_unit")
                 if anchor and scale:
-                    self._send(200, json.dumps(
-                        {"anchor": anchor, "scale_m_per_unit": scale}).encode())
+                    self._send(200, json.dumps({
+                        "anchor": anchor, "scale_m_per_unit": scale,
+                        "plane_normal": ruler.get("plane_normal"),
+                    }).encode())
                 else:
                     self._send(404, b"{}")
                 return
