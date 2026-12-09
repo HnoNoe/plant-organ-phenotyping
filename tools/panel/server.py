@@ -221,6 +221,35 @@ def orient_up(pts, lab, seg):
     return pts @ R.T
 
 
+def full_cloud_bytes(seg):
+    """uint32 n + n*6 f32 (x,y,z,r,g,b)。完整 fused.ply，identity，无任何裁剪/旋转。
+
+    原始 COLMAP 重建 z 即竖直（地面在 z 最低处），前端只需 y-up 换轴显示。
+    """
+    key = "full:" + seg
+    ply = os.path.join(RECON, f"recon_{seg}", "dense", "fused.ply")
+    if not os.path.exists(ply):
+        return None
+    mtime = os.path.getmtime(ply)
+    if key in _cloud_cache and _cloud_cache[key][0] == mtime:
+        return _cloud_cache[key][1]
+    d = read_ply(ply)
+    pts = np.stack([d["x"], d["y"], d["z"]], 1).astype("f4")
+    if "red" in d.dtype.names:
+        rgb = np.stack([d["red"], d["green"], d["blue"]], 1).astype("f4")
+    else:
+        rgb = np.full((len(pts), 3), 200.0, dtype="f4")
+    if len(pts) > 400000:
+        idx = np.random.RandomState(0).choice(len(pts), 400000, replace=False)
+        pts, rgb = pts[idx], rgb[idx]
+    buf = io.BytesIO()
+    buf.write(struct.pack("<I", len(pts)))
+    buf.write(np.concatenate([pts, rgb], 1).astype("f4").tobytes())
+    out = buf.getvalue()
+    _cloud_cache[key] = (mtime, out)
+    return out
+
+
 def mark_ground(pts, lab, span_frac: float = 0.06, margin_frac: float = 0.015,
                 iters: int = 300, seed: int = 0):
     """把最低处 z 方向的地面/盆土平面内点标为未标注(label=-1)。
@@ -345,6 +374,19 @@ class H(BaseHTTPRequestHandler):
                 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                        "index.html"), "rb") as f:
                     self._send(200, f.read(), "text/html; charset=utf-8")
+                return
+            if path == "/viewer.html":
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                       "viewer.html"), "rb") as f:
+                    self._send(200, f.read(), "text/html; charset=utf-8")
+                return
+            if path.startswith("/api/fullcloud/"):
+                seg = path.split("/")[-1]
+                body = full_cloud_bytes(seg)
+                if body is None:
+                    self._send(404, b"{}")
+                else:
+                    self._send(200, body, "application/octet-stream")
                 return
             if path == "/api/segments":
                 self._send(200, json.dumps(segments(), ensure_ascii=False).encode())

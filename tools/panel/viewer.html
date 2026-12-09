@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>纯点云查看器 · fused.ply 原始重建</title>
+<style>
+  html,body { margin:0; height:100%; background:#0d1117; color:#dbe4f0;
+              font:13px/1.4 system-ui,sans-serif; overflow:hidden; }
+  #list { position:fixed; left:0; top:0; bottom:0; width:230px; overflow-y:auto;
+          background:#141b26; border-right:1px solid #263043; padding:8px; }
+  #list .seg { padding:5px 8px; border-radius:6px; cursor:pointer; }
+  #list .seg:hover { background:#1e2837; }
+  #list .seg.on { background:#24406b; }
+  #list h4 { margin:4px 4px 8px; color:#8a99b0; font-weight:600; }
+  #bar { position:fixed; left:246px; top:10px; display:flex; gap:14px; align-items:center;
+         background:#141b26cc; border:1px solid #263043; border-radius:8px; padding:6px 12px; }
+  #gl { position:fixed; left:230px; right:0; top:0; bottom:0; display:block; }
+  .muted { color:#8a99b0; }
+</style>
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+<div id="list"><h4>段（完整 fused.ply）</h4><div id="segs">加载中…</div></div>
+<div id="bar">
+  <label>点大小 <input type="range" id="psize" min="1" max="6" value="2" style="width:80px"></label>
+  <label><input type="checkbox" id="grid" checked> 地面网格</label>
+  <label><input type="checkbox" id="spin"> 旋转</label>
+  <button id="reset">重置视角</button>
+  <span class="muted" id="stat"></span>
+</div>
+<canvas id="gl"></canvas>
+<script>
+const API = "http://localhost:8613";
+let scene, camera, renderer, controls, obj = null, grid = null;
+let cur = null;
+
+function init() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0d1117);
+  camera = new THREE.PerspectiveCamera(55, 1, 0.01, 5000);
+  renderer = new THREE.WebGLRenderer({canvas: document.getElementById("gl"), preserveDrawingBuffer: true, antialias: true});
+  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.autoRotateSpeed = 1.2;
+  window.addEventListener("resize", resize); resize();
+  (function loop(){ requestAnimationFrame(loop);
+    controls.autoRotate = document.getElementById("spin").checked;
+    controls.update(); renderer.render(scene, camera); })();
+  document.getElementById("psize").oninput = e => { if (obj) obj.material.size = +e.target.value; };
+  document.getElementById("grid").onchange = () => { if (grid) grid.visible = document.getElementById("grid").checked; };
+  document.getElementById("reset").onclick = () => { if (obj) frame(); };
+}
+function resize() {
+  const c = document.getElementById("gl");
+  const w = c.clientWidth || innerWidth - 230, h = c.clientHeight || innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+function frame() {
+  const bs = obj.geometry.boundingSphere, c = bs.center, r = Math.max(bs.radius, 1e-6);
+  camera.position.set(c.x + r * 1.1, c.y + r * 0.7, c.z + r * 1.1);   // y-up 渲染器
+  camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
+  controls.target.set(c.x, c.y, c.z); controls.update();
+}
+async function load(seg) {
+  cur = seg;
+  document.getElementById("stat").textContent = "加载 " + seg + " …";
+  const buf = await (await fetch(API + "/api/fullcloud/" + seg)).arrayBuffer();
+  const n = new Uint32Array(buf, 0, 1)[0];
+  const a = new Float32Array(buf, 4, n * 6);   // x,y,z,r,g,b（原始坐标，z 竖直）
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  let zmin = Infinity, zmax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    pos[i*3]   = a[i*6];        // x -> x
+    pos[i*3+1] = a[i*6+2];      // z -> 渲染 y（竖直向上）
+    pos[i*3+2] = a[i*6+1];      // y -> z
+    col[i*3] = a[i*6+3]/255; col[i*3+1] = a[i*6+4]/255; col[i*3+2] = a[i*6+5]/255;
+    const z = a[i*6+2]; if (z < zmin) zmin = z; if (z > zmax) zmax = z;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  if (obj) { scene.remove(obj); obj.geometry.dispose(); }
+  obj = new THREE.Points(g, new THREE.PointsMaterial({
+    size: +document.getElementById("psize").value, sizeAttenuation: false, vertexColors: true }));
+  scene.add(obj);
+  g.computeBoundingSphere();
+  if (grid) scene.remove(grid);
+  const r = g.boundingSphere.radius;
+  grid = new THREE.GridHelper(r * 4, 24, 0x3a4a63, 0x1c2635);   // xoz 平面网格 = 地面
+  grid.position.set(g.boundingSphere.center.x, zmin, g.boundingSphere.center.z);
+  grid.visible = document.getElementById("grid").checked;
+  scene.add(grid);
+  frame();
+  document.getElementById("stat").textContent =
+    n.toLocaleString() + " 点 · 地面 z=" + zmin.toFixed(2) + " · 高 " + (zmax - zmin).toFixed(2);
+}
+(async () => {
+  init();
+  const segs = (await (await fetch(API + "/api/segments")).json()).map(s => s.segment);
+  const el = document.getElementById("segs"); el.innerHTML = "";
+  segs.forEach(s => {
+    const d = document.createElement("div");
+    d.className = "seg"; d.textContent = s;
+    d.onclick = () => { document.querySelectorAll(".seg").forEach(x => x.className = "seg");
+                        d.className = "seg on"; load(s); };
+    el.appendChild(d);
+  });
+  if (segs.length) { el.children[0].className = "seg on"; load(segs[0]); }
+})();
+</script>
+</body>
+</html>
